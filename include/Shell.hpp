@@ -2,6 +2,7 @@
 #include "widgets/Widgets.hpp"
 #include "ExplorerView.hpp"
 #include "GpuView.hpp"
+#include "JuliaPreview.hpp"
 #include "core/View.hpp"     // s002: the document, its journal, the verbs
 #include "core/Drawers.hpp"  // the edge-drawer stone: which one is open
 
@@ -84,6 +85,7 @@ private:
     void on_iterations();                        // category: handler: the iterations spin
     void on_auto_iterations();                   // category: handler: the Auto toggle
     void on_toggle_gpu();                        // category: handler: View > Draw with the GPU
+    void on_toggle_preview();                    // category: handler: View > Julia preview
     void on_toggle_left_drawer();                // category: handler: tab / F9 / menu
     void on_toggle_right_drawer();               // category: handler: tab / Shift+F9 / menu
     void on_close_drawers();                     // category: handler: scrim click / Esc
@@ -93,6 +95,7 @@ private:
     void choose_renderer();                      // category: helper: GPU when it can, the CPU past fp32 or without GL
     void sync_controls();                        // category: helper: the header controls from the model
     void update_status();                        // category: helper: the readout on the canvas
+    void update_preview();                       // category: helper: the Julia preview follows the pointer
     void update_undo_ui();                       // category: helper: Undo / Redo say what they would do
     void apply_drawers();                        // category: helper: revealers + scrim from m_drawers
     void refresh_right_drawer();                 // category: helper: the report drawer refreshes on open
@@ -119,11 +122,14 @@ private:
     // (opaque when the CPU draws, transparent when the GPU does, and always
     // the one that hears input); the readout and the drawers float on top.
     widgets::Overlay    m_overlay;
-    GpuView             m_gpu{m_doc};
+    GpuView             m_gpu{[this] { return m_doc.view(); }, "shell.gpu"};
     ExplorerView        m_explorer{m_doc, m_journal};
     bool                m_use_gpu = true;     // the menu's "Draw with the GPU" (a preference, not a step)
     Glib::RefPtr<Gio::SimpleAction> m_act_gpu;
     widgets::Label      m_status;
+    JuliaPreview        m_preview;            // s004: bottom-right, while hovering the Mandelbrot
+    bool                m_use_preview = true; // the menu's "Julia preview" (a preference, not a step)
+    Glib::RefPtr<Gio::SimpleAction> m_act_preview;
     std::optional<core::Pt> m_hover;
     double              m_render_ms = 0;
     int                 m_render_w = 0, m_render_h = 0;

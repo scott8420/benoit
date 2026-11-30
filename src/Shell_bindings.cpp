@@ -17,6 +17,7 @@ void Shell::bind_actions() {  // bindings: actions, model hooks, undo keys
     add_action("home",          sigc::mem_fun(*this, &Shell::on_home));
     add_action("toggle-left-drawer",  sigc::mem_fun(*this, &Shell::on_toggle_left_drawer));
     add_action("toggle-right-drawer", sigc::mem_fun(*this, &Shell::on_toggle_right_drawer));
+    m_act_preview = add_action_bool("julia-preview", sigc::mem_fun(*this, &Shell::on_toggle_preview), m_use_preview);
     m_act_gpu = add_action_bool("use-gpu", sigc::mem_fun(*this, &Shell::on_toggle_gpu), m_use_gpu);
     m_act_undo = add_action("undo", sigc::mem_fun(*this, &Shell::on_undo));
     m_act_redo = add_action("redo", sigc::mem_fun(*this, &Shell::on_redo));
@@ -32,6 +33,7 @@ void Shell::bind_actions() {  // bindings: actions, model hooks, undo keys
     m_explorer.set_on_hover([this](std::optional<core::Pt> p) {
         m_hover = p;
         update_status();
+        update_preview();
     });
     m_gpu.set_on_ready([this](bool) { choose_renderer(); update_status(); });
     m_explorer.set_on_rendered([this](double ms, int w, int h) {

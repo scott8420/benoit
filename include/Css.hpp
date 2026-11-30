@@ -55,6 +55,20 @@ inline const char* BENOIT_CSS = R"CSS(
         font-feature-settings: "tnum";
     }
 
+    /* s004: the Julia preview pane, bottom-right over the picture. */
+    .julia-preview {
+        border: 1px solid alpha(white, 0.35);
+        border-radius: 6px;
+        box-shadow: 0 2px 12px alpha(black, 0.5);
+        background-color: alpha(black, 0.55);
+    }
+    .julia-preview-caption {
+        color: white;
+        font-size: smaller;
+        padding: 3px 8px;
+        font-feature-settings: "tnum";
+    }
+
     /* Transparent click-away catcher; shown only while a drawer is open. */
     .drawer-scrim { background-color: transparent; }
 )CSS";

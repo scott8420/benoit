@@ -24,8 +24,19 @@ View home_of(const View& v, Family f) {
     case Family::Mandelbrot:  h.cx = -0.6;  h.cy = 0.0;  h.span = 3.0; break;
     case Family::Julia:       h.cx = 0.0;   h.cy = 0.0;  h.span = 3.0; break;
     case Family::BurningShip: h.cx = -0.4;  h.cy = 0.5;  h.span = 3.2; break;
+    case Family::Tricorn:     h.cx = -0.3;  h.cy = 0.0;  h.span = 3.6; break;
+    case Family::Multibrot3:  h.cx = 0.0;   h.cy = 0.0;  h.span = 3.0; break;
+    case Family::Newton:      h.cx = 0.0;   h.cy = 0.0;  h.span = 3.0; break;
     }
     return h;
+}
+
+View julia_preview(const View& v, double x, double y) {
+    View j = home_of(v, Family::Julia);
+    j.jr = x;
+    j.ji = y;
+    j.auto_iter = true;
+    return j;
 }
 
 Pt to_plane(const View& v, double px, double py, int w, int h) {

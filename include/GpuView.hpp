@@ -31,7 +31,10 @@ namespace benoit {
 
 class GpuView : public Gtk::GLArea {
 public:
-    explicit GpuView(const core::Document& doc);
+    // `source` says what to draw (the document's view for the main canvas;
+    // s004: the Julia set under the cursor for the preview pane). `name` is
+    // its registry name.
+    GpuView(std::function<core::View()> source, const std::string& name);
     ~GpuView() override;
 
     // GL came up and the shader compiled. False until realize, and for good
@@ -53,7 +56,7 @@ private:
     bool on_gl_render(const Glib::RefPtr<Gdk::GLContext>& ctx);
     void upload_palette(const std::string& name);
 
-    const core::Document& m_doc;
+    std::function<core::View()> m_source;
     bool        m_ok = false;
     std::string m_describe = "not started";
     std::string m_palette_up;            // the palette now in the texture

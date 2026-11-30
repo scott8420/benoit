@@ -326,6 +326,50 @@ int main() {
               core::escape(Family::BurningShip, -1.76, 0.0, 0, 0, 500) == core::kInside);
         check("fractal: Burning Ship 1 escapes",
               core::escape(Family::BurningShip, 1, 0, 0, 0, 500) > 0);
+        // s004 families.
+        check("fractal: Tricorn 0 is inside", core::escape(Family::Tricorn, 0, 0, 0, 0, 500) == core::kInside);
+        check("fractal: Tricorn 1 escapes", core::escape(Family::Tricorn, 1, 0, 0, 0, 500) > 0);
+        check("fractal: Tricorn is the Mandelbrot's mirror twin on the real axis",
+              (core::escape(Family::Tricorn, -1, 0, 0, 0, 500) == core::kInside) ==
+              (core::escape(Family::Mandelbrot, -1, 0, 0, 0, 500) == core::kInside));
+        check("fractal: Multibrot3 0 is inside", core::escape(Family::Multibrot3, 0, 0, 0, 0, 500) == core::kInside);
+        check("fractal: Multibrot3 1 escapes", core::escape(Family::Multibrot3, 1, 0, 0, 0, 500) > 0);
+        check("fractal: Multibrot3 is symmetric under z -> -z (c and -c agree)",
+              (core::escape(Family::Multibrot3, 0.3, 0.4, 0, 0, 500) == core::kInside) ==
+              (core::escape(Family::Multibrot3, -0.3, -0.4, 0, 0, 500) == core::kInside));
+        {
+            const double mu = core::escape(Family::Multibrot3, 0.6, 0.2, 0, 0, 500);
+            const double mv = core::escape(Family::Multibrot3, 0.6, 0.2 + 1e-7, 0, 0, 500);
+            check("fractal: Multibrot3 smooth count is continuous (base 3)",
+                  mu > 0 && std::fabs(mu - mv) < 0.01, std::to_string(mu) + " vs " + std::to_string(mv));
+        }
+        {
+            int root = -1;
+            check("newton: 1.3 lands on the root 1", core::newton(1.3, 0, 100, root) >= 0 && root == 0);
+            check("newton: near e^(2pi i/3) lands there", core::newton(-0.4, 0.9, 100, root) >= 0 && root == 1);
+            check("newton: near e^(-2pi i/3) lands there", core::newton(-0.4, -0.9, 100, root) >= 0 && root == 2);
+            check("newton: 0 (where the derivative vanishes) never settles",
+                  core::newton(0, 0, 100, root) == core::kInside);
+            check("newton: a root itself lands at once", core::newton(1, 0, 100, root) < 1.5 && root == 0);
+            const double a = core::newton(1.7, 0.3, 100, root), b = core::newton(1.7, 0.3 + 1e-7, 100, root);
+            check("newton: smooth count is continuous", std::fabs(a - b) < 0.01,
+                  std::to_string(a) + " vs " + std::to_string(b));
+            check("newton: escape() routes Newton too",
+                  core::escape(Family::Newton, 1.3, 0, 0, 0, 100) == core::newton(1.3, 0, 100, root));
+            // Three-fold symmetry: rotating the start by 120 degrees moves to the next root.
+            int r0 = -1, r1 = -1;
+            const double th = 2.0943951023931957, x = 0.8, y = 0.45;
+            core::newton(x, y, 100, r0);
+            core::newton(x * std::cos(th) - y * std::sin(th), x * std::sin(th) + y * std::cos(th), 100, r1);
+            check("newton: rotating the start by 120 degrees moves to the next root", r1 == (r0 + 1) % 3);
+        }
+        {
+            core::View n = core::home_of(core::View{}, Family::Newton);
+            const auto& pal = core::palette_named(n.palette);
+            const auto c0 = core::colour_at(n, pal, 1.3, 0, 100), c1 = core::colour_at(n, pal, -0.4, 0.9, 100);
+            check("newton: different roots, different colours", !(c0 == c1));
+            check("newton: the critical point is the inside colour", core::colour_at(n, pal, 0, 0, 100) == pal.inside);
+        }
         {
             bool round = true;
             for (auto f : core::families()) {
@@ -454,6 +498,13 @@ int main() {
             core::View far = h; far.cx = -1.9; far.span = 3.0 / 4e3;
             check("fp32: farther from 0, fp32 runs out sooner", !core::fp32_can_draw(far, 1000));
             check("fp32: no pixels, no GPU", !core::fp32_can_draw(h, 0));
+        }
+        {
+            core::View m; m.palette = "Ocean"; m.auto_iter = false; m.max_iter = 50; m.span = 1e-3;
+            const auto j = core::julia_preview(m, -0.75, 0.11);
+            check("preview: the Julia set for the point, at home, in the palette, auto iterations",
+                  j.family == core::Family::Julia && j.jr == -0.75 && j.ji == 0.11 &&
+                  j.cx == 0.0 && j.span == 3.0 && j.palette == "Ocean" && j.auto_iter);
         }
         check("auto iter: 256 at home", core::auto_iterations(3.0) == 256, std::to_string(core::auto_iterations(3.0)));
         check("auto iter: rises with zoom",

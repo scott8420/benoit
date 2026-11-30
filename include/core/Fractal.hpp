@@ -14,6 +14,11 @@
 //   Julia        z0 = the point, c = the view's Julia constant
 //   BurningShip  as Mandelbrot, with |Re z| and |Im z| folded before squaring
 //                (c conjugated, so the ship sails upright on screen)
+//   Tricorn      (s004) z -> conj(z)^2 + c, the "Mandelbar"
+//   Multibrot3   (s004) z -> z^3 + c, smooth count in base 3
+//   Newton       (s004) NOT escape-time: Newton's method on z^3 - 1, each
+//                point coloured by which of the three roots it falls into
+//                (newton() below), shaded by how long it took
 //
 // Precision: doubles all the way. Benoit does no deep zoom (REQUIREMENTS:
 // "not a two-week render"), so the view clamps its span where doubles run out
@@ -24,13 +29,23 @@
 
 namespace benoit::core {
 
-enum class Family { Mandelbrot, Julia, BurningShip };
+// The order is the shader's u_family index (GpuView.cpp) -- append, never
+// reorder.
+enum class Family { Mandelbrot, Julia, BurningShip, Tricorn, Multibrot3, Newton };
 
 inline constexpr double kInside = -1.0;   // escape() result for "never escaped"
 
 // The smooth iteration count at (x, y), or kInside. (jr, ji) is the Julia
 // constant; the other families ignore it.
 double escape(Family f, double x, double y, double jr, double ji, int max_iter);
+
+// Newton's method for z^3 - 1 from z0 = (x, y). Returns the smooth count of
+// steps to land within reach of a root (and the root, 0..2: 1, then
+// e^(+2pi i/3), then e^(-2pi i/3)), or kInside if it never settles.
+double newton(double x, double y, int max_iter, int& root);
+// The three roots, in that order.
+inline constexpr double kNewtonRoots[3][2] = {
+    {1.0, 0.0}, {-0.5, 0.86602540378443865}, {-0.5, -0.86602540378443865}};
 
 // Mandelbrot only: is (x, y) inside the main cardioid or the period-2 bulb?
 // Those points never escape, so the renderer skips the loop for them -- the

@@ -68,6 +68,11 @@ int auto_iterations(double span);
 View home_of(const View& v);
 View home_of(const View& v, Family f);
 
+// s004: the view the Julia preview draws for the point (x, y) of `v`: the
+// Julia set for c = (x, y), at Julia's home framing, in v's palette, auto
+// iterations. A preview, not a step -- nothing writes it to the document.
+View julia_preview(const View& v, double x, double y);
+
 // ── pixels <-> the plane (w x h window, y down on screen, up in the plane) ──
 struct Pt { double x = 0, y = 0; };
 Pt   to_plane(const View& v, double px, double py, int w, int h);

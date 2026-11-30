@@ -70,6 +70,11 @@ void ExplorerView::draw(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h) {
     // -- and draw only the box.
     if (!m_cpu || !m_image || m_image->w == 0) { draw_box(cr); return; }
 
+    // Behind the stand-in: black (not transparent -- under us the GPU view
+    // may still hold a stale frame from before the hand-over).
+    cr->set_source_rgb(0, 0, 0);
+    cr->paint();
+
     // The image was rendered for m_image_view at its own size (device px).
     // Map it to where the CURRENT view puts it: the plane point at the image's
     // top-left lands at to_pixel(now), and its pixels scale by span ratio.
@@ -81,10 +86,29 @@ void ExplorerView::draw(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h) {
     // Device px of the old image -> logical px of the canvas now.
     const double s = (m_image_view.span / ih) / (now.span / h);
 
+    // s003 fix (Scott, s002 on Fedora: "GskCairoNode: out of memory"). A fast
+    // wheel burst or a box zoom can move the view thousands of times between
+    // two renders; the stale image then scales by x7500 (or 1/7500) and lands
+    // tens of thousands of pixels away. Painted whole, pixman's fixed-point
+    // coordinates overflow and cairo gives up with NO_MEMORY, which GSK
+    // reports and draws nothing. So: show the stand-in only while it is
+    // still a plausible stand-in -- same picture (family, Julia c), a sane
+    // scale -- and paint only the part of it that is on the canvas.
+    const bool same_picture = now.family == m_image_view.family &&
+                              now.jr == m_image_view.jr && now.ji == m_image_view.ji;
+    const double x0 = std::max(0.0, at.x), y0 = std::max(0.0, at.y);
+    const double x1 = std::min<double>(w, at.x + iw * s), y1 = std::min<double>(h, at.y + ih * s);
+    if (!same_picture || !(s > 1.0 / 64 && s < 64) || x1 <= x0 || y1 <= y0) {
+        draw_box(cr);   // black until the preview pass lands (a few ms)
+        return;
+    }
+
     auto surf = Cairo::ImageSurface::create(
         reinterpret_cast<unsigned char*>(m_image->px.data()), Cairo::Surface::Format::RGB24,
         m_image->w, m_image->h, m_image->w * 4);
     cr->save();
+    cr->rectangle(x0, y0, x1 - x0, y1 - y0);
+    cr->clip();
     cr->translate(at.x, at.y);
     cr->scale(s, s);
     cr->set_source(surf, 0, 0);

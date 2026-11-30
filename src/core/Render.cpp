@@ -1,9 +1,24 @@
 #include "core/Render.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <thread>
 
 namespace benoit::core {
+
+Rgb colour_at(const View& v, const Palette& pal, double x, double y, int iters) {
+    if (v.family == Family::Newton) {
+        int root = 0;
+        const double n = newton(x, y, iters, root);
+        if (n < 0) return pal.inside;
+        const Rgb base = pal.at(root / 3.0 + 0.1);
+        const double k = std::clamp(1.0 - 0.045 * n, 0.2, 1.0);
+        return {static_cast<std::uint8_t>(std::lround(base.r * k)),
+                static_cast<std::uint8_t>(std::lround(base.g * k)),
+                static_cast<std::uint8_t>(std::lround(base.b * k))};
+    }
+    return pal.shade(escape(v.family, x, y, v.jr, v.ji, iters), 1.0);
+}
 
 bool render(const View& v, int w, int h, Image& out, const RenderOptions& opt) {
     w = std::max(w, 1);
@@ -31,8 +46,7 @@ bool render(const View& v, int w, int h, Image& out, const RenderOptions& opt) {
                 const int x1 = std::min(x0 + step, w);
                 const double sx = x0 + 0.5 * (x1 - x0);
                 const Pt p = to_plane(v, sx, sy, w, h);
-                const double mu = escape(v.family, p.x, p.y, v.jr, v.ji, iters);
-                const std::uint32_t c = pack(pal.shade(mu, 1.0));
+                const std::uint32_t c = pack(colour_at(v, pal, p.x, p.y, iters));
                 for (int y = y0; y < y1; ++y)
                     std::fill_n(out.px.begin() + static_cast<std::ptrdiff_t>(y) * w + x0, x1 - x0, c);
             }

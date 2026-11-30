@@ -89,6 +89,12 @@ void Shell::on_toggle_gpu() {  // handler: View > Draw with the GPU
     if (m_drawers.is_open(core::Drawers::Side::Right)) refresh_right_drawer();
 }
 
+void Shell::on_toggle_preview() {  // handler: View > Julia preview
+    m_use_preview = !m_use_preview;
+    if (m_act_preview) m_act_preview->change_state(m_use_preview);
+    update_preview();
+}
+
 // ── The edge drawers ────────────────────────────────────────────────────────
 void Shell::on_toggle_left_drawer() {
     if (m_drawers.toggle(core::Drawers::Side::Left)) apply_drawers();

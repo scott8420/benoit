@@ -34,6 +34,13 @@ struct RenderOptions {
     const std::atomic<bool>* cancel  = nullptr;  // polled once per row
 };
 
+// The colour of one point -- the one place a family's result becomes a
+// colour, shared by every CPU path. Escape-time families: the palette's
+// shade of the smooth count. Newton: the palette at root/3 (three colours a
+// third of the loop apart), darkened by how long the point took to land.
+// The GPU shader (GpuView.cpp) mirrors this.
+Rgb colour_at(const View& v, const Palette& pal, double x, double y, int iters);
+
 // Render `v` at w x h into `out` (resized). Returns false if cancelled -- the
 // image is then partial and should be thrown away.
 bool render(const View& v, int w, int h, Image& out, const RenderOptions& opt = {});

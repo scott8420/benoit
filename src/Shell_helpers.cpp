@@ -34,8 +34,19 @@ std::string mag_text(double m) {
 void Shell::on_doc_changed() {  // helper
     choose_renderer();
     m_explorer.refresh();
+    update_preview();   // a family change hides it; a palette change recolours it
     sync_controls();
     update_status();
+}
+
+// The preview shows while the pointer is over the Mandelbrot (and the menu
+// allows it); it hides on leave, on another family, and mid-drag.
+void Shell::update_preview() {  // helper
+    const core::View v = m_doc.view();
+    if (m_use_preview && m_hover && v.family == core::Family::Mandelbrot)
+        m_preview.show_view(core::julia_preview(v, m_hover->x, m_hover->y));
+    else
+        m_preview.show_view(std::nullopt);
 }
 
 // GPU while fp32 can draw this view; the CPU past that, when GL is missing,

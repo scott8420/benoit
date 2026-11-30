@@ -133,6 +133,7 @@ const std::vector<ShortcutSpec>& shortcut_registry() {
         {"Explore", "", {}, "Ctrl+drag", "Draw a box; zoom out so the view shrinks into it"},
         {"Explore", "", {}, "Esc (mid-drag)", "Cancel the pan or the box"},
         {"Explore", "", {}, "Scroll", "Zoom about the pointer"},
+        {"Explore", "", {}, "Hover", "On the Mandelbrot: preview that point's Julia set (bottom-right)"},
         {"Explore", "", {}, "Right-click", "On the Mandelbrot: open the Julia set for that point"},
         {"Explore", "", {}, "Arrow keys", "Pan (canvas focused)"},
         {"Explore", "", {}, "+  /  \u2212", "Zoom in / out about the centre (canvas focused)"},

@@ -104,6 +104,8 @@ add_executable(benoit
     src/ExplorerView.cpp
     # s003: the live view on the GPU (GtkGLArea + fragment shader; GL via epoxy).
     src/GpuView.cpp
+    # s004: the Julia set under the cursor, live in a corner.
+    src/JuliaPreview.cpp
     src/Shell.cpp
     src/Shell_zones.cpp
     src/Shell_bindings.cpp

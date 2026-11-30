@@ -36,7 +36,8 @@ uniform float u_scale;    // plane units per framebuffer pixel
 uniform vec2  u_size;     // framebuffer size, pixels
 uniform vec2  u_julia;
 uniform int   u_iter;
-uniform int   u_family;   // 0 Mandelbrot, 1 Julia, 2 Burning Ship
+uniform int   u_family;   // core::Family: 0 Mandelbrot, 1 Julia, 2 Burning Ship,
+                          // 3 Tricorn, 4 Multibrot3, 5 Newton
 uniform vec3  u_inside;
 uniform sampler2D u_pal;  // kPalTexels x 1, wraps
 
@@ -50,24 +51,54 @@ bool in_main_bulbs(vec2 c) {
     return xb * xb + c.y * c.y <= 0.0625;
 }
 
+const vec2 kRoots[3] = vec2[3](vec2(1.0, 0.0), vec2(-0.5, 0.8660254), vec2(-0.5, -0.8660254));
+
+// core::newton + core::colour_at's Newton branch.
+vec3 newton(vec2 z) {
+    const float kTol = 1e-6;
+    for (int n = 0; n < u_iter; ++n) {
+        vec2 z2 = vec2(z.x * z.x - z.y * z.y, 2.0 * z.x * z.y);
+        vec2 z3 = vec2(z2.x * z.x - z2.y * z.y, z2.x * z.y + z2.y * z.x);
+        vec2 num = vec2(2.0 * z3.x + 1.0, 2.0 * z3.y);
+        vec2 den = 3.0 * z2;
+        float dd = dot(den, den);
+        if (dd < 1e-30) return u_inside;
+        z = vec2(num.x * den.x + num.y * den.y, num.y * den.x - num.x * den.y) / dd;
+        for (int k = 0; k < 3; ++k) {
+            vec2 e = z - kRoots[k];
+            float d = dot(e, e);
+            if (d < kTol) {
+                float f = d > 0.0 ? log2(log(d) / log(kTol)) : 1.0;
+                float sn = max(float(n) + 1.0 - f, 0.0);
+                vec3 base = texture(u_pal, vec2(fract(float(k) / 3.0 + 0.1), 0.5)).rgb;
+                return base * clamp(1.0 - 0.045 * sn, 0.2, 1.0);
+            }
+        }
+    }
+    return u_inside;
+}
+
 void main() {
     // gl_FragCoord is the pixel centre, y up -- the plane's y is up too.
     vec2 off = (gl_FragCoord.xy - 0.5 * u_size) * u_scale;
     vec2 p = u_centre + off;
-    vec2 z, c;
-    if (u_family == 1)      { z = p;          c = u_julia; }
-    else if (u_family == 2) { z = vec2(0.0);  c = vec2(p.x, -p.y); }
-    else {
-        if (in_main_bulbs(p)) { frag = vec4(u_inside, 1.0); return; }
-        z = vec2(0.0); c = p;
-    }
-    bool fold = (u_family == 2);
+    if (u_family == 5) { frag = vec4(newton(p), 1.0); return; }
+    vec2 z = vec2(0.0), c = p;
+    if (u_family == 1)      { z = p; c = u_julia; }
+    else if (u_family == 2) { c = vec2(p.x, -p.y); }
+    else if (u_family == 0 && in_main_bulbs(p)) { frag = vec4(u_inside, 1.0); return; }
+    bool fold  = (u_family == 2);
+    bool conj  = (u_family == 3);
+    bool cubic = (u_family == 4);
+    float lnd = log(cubic ? 3.0 : 2.0);
     for (int n = 0; n < u_iter; ++n) {
         if (fold) z = abs(z);
-        z = vec2(z.x * z.x - z.y * z.y, 2.0 * z.x * z.y) + c;
+        if (conj) z.y = -z.y;
+        if (cubic) z = vec2(z.x * (z.x * z.x - 3.0 * z.y * z.y), z.y * (3.0 * z.x * z.x - z.y * z.y)) + c;
+        else       z = vec2(z.x * z.x - z.y * z.y, 2.0 * z.x * z.y) + c;
         float r2 = dot(z, z);
         if (r2 > kBailout2) {
-            float mu = max(float(n) + 1.0 - log2(0.5 * log(r2)), 0.0);
+            float mu = max(float(n) + 1.0 - log(0.5 * log(r2)) / lnd, 0.0);
             float t = fract(sqrt(mu) * 0.125);
             frag = vec4(texture(u_pal, vec2(t, 0.5)).rgb, 1.0);
             return;
@@ -95,9 +126,10 @@ unsigned compile(unsigned type, const std::string& src, std::string& err) {
 }
 }  // namespace
 
-GpuView::GpuView(const core::Document& doc) : m_doc(doc) {
-    set_name("shell.gpu");
-    registry::add("shell.gpu", this);
+GpuView::GpuView(std::function<core::View()> source, const std::string& name)
+    : m_source(std::move(source)) {
+    set_name(name);
+    registry::add(name, this);
     set_hexpand(true);
     set_vexpand(true);
     set_auto_render(false);                 // we draw when the view changes
@@ -209,7 +241,7 @@ bool GpuView::on_gl_render(const Glib::RefPtr<Gdk::GLContext>&) {
         glClear(GL_COLOR_BUFFER_BIT);
         return true;
     }
-    const core::View v = m_doc.view();
+    const core::View v = m_source();
     if (m_palette_up != core::palette_named(v.palette).name) upload_palette(v.palette);
 
     // Framebuffer pixels (HiDPI: the GL area's buffer is scale x the widget).
@@ -224,8 +256,7 @@ bool GpuView::on_gl_render(const Glib::RefPtr<Gdk::GLContext>&) {
     glUniform2f(m_u_size, static_cast<float>(fw), static_cast<float>(fh));
     glUniform2f(m_u_julia, static_cast<float>(v.jr), static_cast<float>(v.ji));
     glUniform1i(m_u_iter, v.iterations());
-    glUniform1i(m_u_family, v.family == core::Family::Julia ? 1
-                          : v.family == core::Family::BurningShip ? 2 : 0);
+    glUniform1i(m_u_family, static_cast<int>(v.family));   // the enum IS the index
     glUniform3f(m_u_inside, in.r / 255.f, in.g / 255.f, in.b / 255.f);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, m_tex);

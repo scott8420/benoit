@@ -29,6 +29,7 @@ void Shell::build_shell() {  // zone: window + header + canvas
     m_status.set_margin(10);
     m_status.set_can_target(false);   // the pointer goes through to the canvas
     m_overlay.add_overlay(m_status);
+    m_overlay.add_overlay(m_preview);
 
     build_drawers();
     set_child(m_overlay);
@@ -210,6 +211,7 @@ Glib::RefPtr<Gio::Menu> Shell::build_menu() {  // zone: hamburger model
     auto view = Gio::Menu::create();
     view->append("Home", "win.home");
     view->append("Draw with the GPU", "win.use-gpu");
+    view->append("Julia preview", "win.julia-preview");
     view->append("How to explore", "win.toggle-left-drawer");
     view->append("This view", "win.toggle-right-drawer");
     menu->append_section(view);
