@@ -121,10 +121,26 @@ void Shell::on_close_drawers() {
 void Shell::on_toggle_edit_maps() {  // handler: E / Maps popover
     const bool on = !m_explorer.editing();
     if (on && m_doc.view().family != core::Family::Ifs) core::doc::set_family(m_journal, m_doc, core::Family::Ifs);
+    if (on && m_explorer.painting()) on_toggle_paint();   // one canvas mode at a time
     m_explorer.set_editing(on);
     if (m_act_edit_maps) m_act_edit_maps->change_state(on);
     m_ifs_panel.set_editing(on);
     sync_controls();
+    m_explorer.grab_focus();
+}
+
+// s008: painting the mask on / off -- a mode of the window, not a step. It
+// needs a photo; it leaves the collage editor (one canvas mode at a time).
+void Shell::on_toggle_paint() {  // handler: B / Blend popover
+    const core::View v = m_doc.view();
+    const bool have = !v.trap.photo.empty() && m_photos.get(v.trap.photo);
+    const bool on = !m_explorer.painting() && have;
+    if (on && m_explorer.editing()) on_toggle_edit_maps();
+    m_explorer.set_painting(on);
+    if (m_act_paint) m_act_paint->change_state(on);
+    if (!have && !m_explorer.painting()) say("Open a photo to paint its mask");
+    sync_controls();
+    update_status();
     m_explorer.grab_focus();
 }
 

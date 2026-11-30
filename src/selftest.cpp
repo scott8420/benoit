@@ -914,6 +914,124 @@ int main() {
     }
 
     {
+        std::cout << "\n-- s008: blend / mask --\n";
+        const auto mx = [](const core::BlendMask& m) { return *std::max_element(m.a.begin(), m.a.end()); };
+        const auto mn = [](const core::BlendMask& m) { return *std::min_element(m.a.begin(), m.a.end()); };
+        const core::BlendMask p0 = core::mask_base(core::MaskBase::Photo, 0.75, nullptr, 200);
+        const core::BlendMask f1 = core::mask_base(core::MaskBase::Fractal, 0.75, nullptr, 200);
+        check("mask: the raster has the photo's shape", p0.w == 200 && p0.h == 150 && p0.a.size() == 200u * 150u);
+        check("mask: Photo is all photo, Fractal all fractal", mx(p0) == 0.0f && mn(f1) == 1.0f);
+        check("mask: around the subject with no subject is all photo",
+              mx(core::mask_base(core::MaskBase::Subject, 0.75, nullptr, 200)) == 0.0f);
+        core::Mask disc; disc.w = 64; disc.h = 48; disc.on.resize(64 * 48);
+        for (int y = 0; y < 48; ++y)
+            for (int x = 0; x < 64; ++x) disc.on[y * 64 + x] = (x - 32) * (x - 32) + (y - 24) * (y - 24) < 15 * 15;
+        const core::BlendMask sub = core::mask_base(core::MaskBase::Subject, 0.75, &disc, 200);
+        check("mask: around the subject keeps the subject photo, the rest fractal",
+              sub.sample(0.5, 0.5) < 0.01f && sub.sample(0.02, 0.03) > 0.99f);
+        const float edge = sub.sample(0.5 + 15.0 / 64, 0.5);
+        check("mask: and its edge is soft", edge > 0.1f && edge < 0.9f, std::to_string(edge));
+
+        core::Stroke st; st.radius = 0.1f; st.hardness = 1.0f; st.pts = {0.5f, 0.5f};
+        core::BlendMask m = p0;
+        core::paint_stroke(m, st);
+        check("brush: a hard dab is fractal inside its radius, photo outside",
+              m.sample(0.5, 0.5) > 0.99f && m.sample(0.55, 0.5) > 0.99f && m.sample(0.65, 0.5) == 0.0f);
+        st.hardness = 0.0f;
+        core::BlendMask soft = p0;
+        core::paint_stroke(soft, st);
+        const float mid = soft.sample(0.55, 0.5);
+        check("brush: a soft dab fades to its rim", soft.sample(0.5, 0.5) > 0.95f && mid > 0.2f && mid < 0.8f,
+              std::to_string(mid));
+        core::Stroke back = st; back.fractal = false; back.hardness = 1.0f; back.radius = 0.2f;
+        core::paint_stroke(m, back);
+        check("brush: painting the photo back undoes it", mx(m) == 0.0f);
+        core::Stroke fast; fast.radius = 0.05f; fast.pts = {0.1f, 0.2f, 0.9f, 0.7f};
+        core::Stroke slow = fast; slow.pts.clear();
+        for (int k = 0; k <= 40; ++k) { slow.pts.push_back(0.1f + 0.8f * k / 40); slow.pts.push_back(0.2f + 0.5f * k / 40); }
+        core::BlendMask a = p0, b = p0;
+        core::paint_stroke(a, fast);
+        core::paint_stroke(b, slow);
+        float worst = 0;
+        for (std::size_t i = 0; i < a.a.size(); ++i) worst = std::max(worst, std::fabs(a.a[i] - b.a[i]));
+        check("brush: a slow stroke paints what a fast one does (no pile-up)", worst < 0.02f, std::to_string(worst));
+
+        {   // The cache: grown point by point, it is always the whole recipe.
+            core::MaskCache cache;
+            core::Blend bl; bl.base = core::MaskBase::Subject;
+            bl.strokes.push_back(fast);
+            core::Stroke grow; grow.fractal = false; grow.radius = 0.08f; grow.pts = {0.5f, 0.5f};
+            bl.strokes.push_back(grow);
+            bool same = true;
+            for (int k = 0; k < 6; ++k) {
+                bl.strokes.back().pts.push_back(0.5f + 0.05f * k);
+                bl.strokes.back().pts.push_back(0.5f - 0.03f * k);
+                same = same && cache.get(bl, 0.75, &disc).a == core::blend_mask(bl, 0.75, &disc).a;
+            }
+            bl.strokes.pop_back();   // an undo
+            same = same && cache.get(bl, 0.75, &disc).a == core::blend_mask(bl, 0.75, &disc).a;
+            bl.base = core::MaskBase::Fractal;
+            same = same && cache.get(bl, 0.75, &disc).a == core::blend_mask(bl, 0.75, &disc).a;
+            check("mask cache: grown, undone, rebased -- always the whole recipe", same);
+        }
+
+        core::View v;
+        v.trap = {false, "x.png", 0.25, -0.5, 2.0};
+        const core::Frame tf = core::photo_frame(v, 0.5);
+        check("frame: the escape families' photo is the trap's rectangle",
+              tf.cx == 0.25 && tf.cy == -0.5 && tf.w == 2.0 && tf.h == 1.0);
+        v.family = core::Family::Decode;
+        v.ifs.frame_h = 0.75;
+        const core::Frame df = core::photo_frame(v, 0.5);
+        check("frame: the IFS and the decode use their own frame", df.cx == 0 && df.w == 1.0 && df.h == 0.75);
+
+        core::Image ph; ph.w = 40; ph.h = 30; ph.px.assign(40 * 30, core::pack({200, 100, 50}));
+        v.cx = 0; v.cy = 0; v.span = 1.5;   // the frame (0.75 tall) is half the window's height
+        core::Image layer;
+        core::blend_layer(v, 200, 100, ph, p0, layer, 2);
+        check("layer: the photo, opaque, in its frame", layer.at(100, 50) == (0xFF000000u | core::pack({200, 100, 50})));
+        check("layer: transparent outside it", layer.at(5, 5) == 0 && layer.at(100, 2) == 0);
+        core::blend_layer(v, 200, 100, ph, f1, layer, 2);
+        check("layer: transparent where the mask is fractal",
+              std::all_of(layer.px.begin(), layer.px.end(), [](auto p) { return p == 0; }));
+        core::blend_layer(v, 200, 100, ph, soft, layer, 2);
+        core::Image base; base.w = 200; base.h = 100; base.px.assign(200 * 100, core::pack({0, 0, 255}));
+        core::composite(base, layer);
+        const auto r = [&](int x, int y) { return (base.at(x, y) >> 16) & 255; };
+        const auto bl = [&](int x, int y) { return base.at(x, y) & 255; };
+        check("composite: the photo where it is photo, the fractal where it is fractal, a mix between",
+              r(125, 50) == 200 && bl(100, 50) > 240 && r(5, 5) == 0 && r(103, 50) > 20 && r(103, 50) < 190,
+              std::to_string(r(125, 50)) + " " + std::to_string(bl(100, 50)) + " " + std::to_string(r(5, 5)) + " " + std::to_string(r(103, 50)));
+
+        {
+            using core::Document;
+            Document d; core::DocJournal j{d};
+            d.set_door([&] { return j.open(); });
+            { Document::Loading l(d); d.put(Document::kView, core::View{}); }
+            core::Stroke brush; brush.radius = 0.07f;
+            core::doc::stroke_begin(j, d, brush, 0.1, 0.1);
+            for (int k = 1; k <= 30; ++k) core::doc::stroke_to(j, d, 0.1 + 0.02 * k, 0.1);
+            core::doc::stroke_end(j);
+            const core::View after = d.view();
+            check("stroke: one step, the blend turned on, every point kept",
+                  j.size() == 1 && after.blend.on && after.blend.strokes.size() == 1 &&
+                  after.blend.strokes[0].pts.size() == 62 && j.undo_label() == "Paint the fractal");
+            core::doc::stroke_begin(j, d, brush, 0.5, 0.5);
+            core::doc::stroke_to(j, d, 0.6, 0.6);
+            core::doc::stroke_cancel(j);
+            check("stroke: cancel keeps nothing", j.size() == 1 && d.view() == after);
+            brush.radius = 99;
+            core::doc::stroke_begin(j, d, brush, 0.5, 0.5);
+            core::doc::stroke_end(j);
+            check("stroke: the brush size is clamped", d.view().blend.strokes.back().radius == static_cast<float>(core::kMaxBrush));
+            core::doc::blend_clear(j, d);
+            check("clear: the strokes go, the blend stays", d.view().blend.strokes.empty() && d.view().blend.on);
+            j.undo(); j.undo(); j.undo();
+            check("blend verbs: undo walks back to the start", d.view() == core::View{});
+        }
+    }
+
+    {
         std::cout << "\n-- s005: the .benoit bundle --\n";
         namespace fs = std::filesystem;
         using core::View;
@@ -927,6 +1045,9 @@ int main() {
         v.ifs = core::reframed(core::ifs_preset("Tree", 0.75), 1.0 / 3.0);
         v.ifs.colour = core::Ifs::Colour::Maps;
         v.decode = {16, 4};
+        v.blend.on = true; v.blend.base = core::MaskBase::Fractal;
+        v.blend.strokes.push_back({false, 0.0123f, 0.7f, {0.1f, 0.2f, 1.0f / 3.0f, 0.999f}});
+        v.blend.strokes.push_back({true, 0.3f, 0.0f, {0.5f, 0.5f}});
         {
             std::string why;
             const auto back = core::decode_view(core::encode_view(v), &why);

@@ -75,6 +75,21 @@ public:
     void select_map(int i);
     void set_on_selection(std::function<void()> f) { m_on_selection = std::move(f); }
 
+    // s008: BLEND / MASK. With the view's blend on, the photo is drawn over
+    // the picture in its frame (core::blend_layer), see-through where the
+    // mask says fractal -- the same layer on the GPU's picture and the CPU's.
+    // PAINTING is a mode of the canvas (B): a plain drag paints a stroke with
+    // the brush (one step per stroke); X swaps fractal / photo, [ and ] size
+    // the brush, Esc leaves. Wheel zoom and Shift/Ctrl boxes still work;
+    // the middle button pans, always.
+    using MaskSource = std::function<const core::Mask*()>;
+    void set_mask_source(MaskSource f) { m_mask_source = std::move(f); }
+    void set_painting(bool on);
+    bool painting() const { return m_paint; }
+    void set_brush(const core::Stroke& b);
+    const core::Stroke& brush() const { return m_brush; }
+    void set_on_brush(std::function<void()> f) { m_on_brush = std::move(f); }
+
 private:
     struct Job {
         core::View view;
@@ -111,7 +126,7 @@ private:
     // What the primary-button drag is doing, decided at press by the
     // modifiers: plain = pan (s002), Shift = box in, Ctrl = box out (s003).
     // Not Alt: GNOME may take Alt/Super+drag to move the window.
-    enum class Drag { None, Pan, BoxIn, BoxOut, MapMove, MapScale, MapTurn };
+    enum class Drag { None, Pan, BoxIn, BoxOut, MapMove, MapScale, MapTurn, Paint };
     Drag   m_drag = Drag::None;
     double m_bx0 = 0, m_by0 = 0, m_bx1 = 0, m_by1 = 0;   // the box, logical px
     void   draw_box(const Cairo::RefPtr<Cairo::Context>& cr);
@@ -131,6 +146,23 @@ private:
     double m_px0 = 0, m_py0 = 0;         // the press point
     std::shared_ptr<const core::Image> m_edit_photo;   // the faint photo being painted
     std::function<void()> m_on_selection;
+
+    // Blend / mask (s008).
+    void   draw_blend(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h);
+    void   draw_brush(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h);
+    bool   photo_uv(double x, double y, double& u, double& v);   // canvas px -> the photo's (u, v)
+    bool   on_paint_key(guint keyval);
+    bool   m_paint = false;
+    core::Stroke m_brush;                // the brush's settings (pts unused)
+    double m_last_u = 0, m_last_v = 0;   // the stroke's last point
+    core::MaskCache m_mask_cache;
+    core::Image     m_layer;             // the last layer, and what it was made for
+    core::View      m_layer_view;
+    int             m_layer_w = 0, m_layer_h = 0;
+    const core::Image* m_layer_photo = nullptr;
+    const core::Mask*  m_layer_subject = nullptr;
+    MaskSource            m_mask_source;
+    std::function<void()> m_on_brush;
 
     // The worker.
     std::mutex              m_mx;

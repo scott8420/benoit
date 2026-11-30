@@ -107,6 +107,14 @@ const std::vector<ShortcutSpec>& shortcut_registry() {
     // Deliberately small -- a seed proves the SHAPE, not a product's key set. It
     // carries one doc-only row so that half of the paradigm is exercised too.
     static const std::vector<ShortcutSpec> kReg = {
+        // ── Blend (s008) ──────────────────────────────────────────────────────
+        // Painting the mask, on the canvas. Doc-only: the canvas hears them.
+        {"Blend", "", {}, "B", "Paint the mask (where the fractal shows through the photo) -- on / off"},
+        {"Blend", "", {}, "Drag", "Paint a stroke (one undo step per stroke)"},
+        {"Blend", "", {}, "X", "Swap the brush: fractal / photo"},
+        {"Blend", "", {}, "[  /  ]", "Smaller / bigger brush"},
+        {"Blend", "", {}, "Middle-drag", "Pan (in any mode)"},
+
         // ── Collage (s006) ────────────────────────────────────────────────────
         // The IFS collage editor, on the canvas. Doc-only: the canvas hears them.
         {"Collage", "", {}, "E", "Edit the collage (the IFS's copies over the photo) -- on / off"},

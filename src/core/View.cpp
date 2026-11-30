@@ -290,6 +290,45 @@ bool decode_iterations(DocJournal& j, Document& d, int n) {
     return write(j, d, "Decode steps", v, "decodeiter");
 }
 
+bool blend_on(DocJournal& j, Document& d, bool on) {
+    View v = d.view();
+    v.blend.on = on;
+    return write(j, d, on ? "Blend the photo in" : "Blend off", v);
+}
+bool blend_base(DocJournal& j, Document& d, MaskBase base) {
+    View v = d.view();
+    v.blend.base = base;
+    return write(j, d, std::string("Mask from: ") + mask_base_name(base), v);
+}
+void stroke_begin(DocJournal& j, Document& d, const Stroke& brush, double u, double v) {
+    j.begin(brush.fractal ? "Paint the fractal" : "Paint the photo back", kIds);
+    View w = d.view();
+    Stroke s = brush;
+    s.radius = static_cast<float>(std::clamp(static_cast<double>(s.radius), kMinBrush, kMaxBrush));
+    s.hardness = std::clamp(s.hardness, 0.0f, 1.0f);
+    s.pts = {static_cast<float>(u), static_cast<float>(v)};
+    w.blend.on = true;
+    const std::string label = s.fractal ? "Paint the fractal" : "Paint the photo back";
+    w.blend.strokes.push_back(std::move(s));
+    write(j, d, label, w);
+}
+void stroke_to(DocJournal& j, Document& d, double u, double v) {
+    View w = d.view();
+    if (w.blend.strokes.empty() || !std::isfinite(u) || !std::isfinite(v)) return;
+    auto& pts = w.blend.strokes.back().pts;
+    if (pts.size() / 2 >= kMaxStrokePoints) return;
+    pts.push_back(static_cast<float>(u));
+    pts.push_back(static_cast<float>(v));
+    write(j, d, w.blend.strokes.back().fractal ? "Paint the fractal" : "Paint the photo back", w);
+}
+bool stroke_end(DocJournal& j) { return j.commit(); }
+void stroke_cancel(DocJournal& j) { j.cancel(); }
+bool blend_clear(DocJournal& j, Document& d) {
+    View v = d.view();
+    v.blend.strokes.clear();
+    return write(j, d, "Clear the mask", v);
+}
+
 bool ifs_flip(DocJournal& j, Document& d, std::size_t i) {
     View v = d.view();
     if (i >= v.ifs.maps.size()) return false;
@@ -379,6 +418,13 @@ const std::vector<Verb>& verbs() {
         {"palette_stop_colour", [](DocJournal& j, Document& d) { palette_stop_colour(j, d, 0, Rgb{1, 2, 3}); }},
         {"palette_density",     [](DocJournal& j, Document& d) { palette_density(j, d, 2.5); }},
         {"palette_inside",      [](DocJournal& j, Document& d) { palette_inside(j, d, Rgb{9, 9, 9}); }},
+        {"blend_on",       [](DocJournal& j, Document& d) { blend_on(j, d, true); }},
+        {"blend_base",     [](DocJournal& j, Document& d) { blend_base(j, d, MaskBase::Fractal); }},
+        {"stroke",         [](DocJournal& j, Document& d) {
+             Stroke b; b.radius = 0.1f;
+             stroke_begin(j, d, b, 0.2, 0.3); stroke_to(j, d, 0.4, 0.35); stroke_to(j, d, 0.6, 0.5); stroke_end(j); }},
+        {"blend_clear",    [](DocJournal& j, Document& d) {
+             Stroke b; stroke_begin(j, d, b, 0.5, 0.5); stroke_end(j); blend_clear(j, d); }},
         {"home",           [](DocJournal& j, Document& d) { zoom_at(j, d, 0, 0, W, H, 4.0); home(j, d); }},
     };
     return table;

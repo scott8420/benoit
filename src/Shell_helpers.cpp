@@ -97,6 +97,15 @@ void Shell::sync_controls() {  // helper
     const bool dec = v.family == core::Family::Decode;
     m_decode_button.set_visible(dec);
     m_decode_panel.refresh(!v.trap.photo.empty() && m_photos.get(v.trap.photo));
+    {   // s008
+        const bool have = !v.trap.photo.empty() && m_photos.get(v.trap.photo);
+        m_blend_button.set_visible(have);
+        if (!have && m_explorer.painting()) {
+            m_explorer.set_painting(false);
+            if (m_act_paint) m_act_paint->change_state(false);
+        }
+        m_blend_panel.refresh(have, m_explorer.painting(), m_explorer.brush());
+    }
     // The chaos game has no iteration count; the decode has its own steps.
     m_iterations.set_sensitive(!ifs && !dec);
     m_auto_iter.set_sensitive(!ifs && !dec);
@@ -130,6 +139,12 @@ void Shell::update_status() {  // helper
             s += "   open a photo (Ctrl+Shift+O)";
     }
     else if (v.trap.on && v.family != core::Family::Newton && m_photos.get(v.trap.photo)) s += "   photo trap";
+    if (v.blend.on && m_photos.get(v.trap.photo)) {
+        const auto n = v.blend.strokes.size();
+        s += n ? std::format("   blend, {} stroke{}", n, n == 1 ? "" : "s") : std::string("   blend");
+    }
+    if (m_explorer.painting())
+        s += std::format("   painting the {}", m_explorer.brush().fractal ? "fractal" : "photo");
     if (m_hover) s += "   " + cx_text(m_hover->x, m_hover->y, digits_for(v.span));
     if (!m_explorer.cpu_active())  s += "   GPU";
     else if (m_render_ms > 0)      s += std::format("   CPU {:.0f} ms", m_render_ms);

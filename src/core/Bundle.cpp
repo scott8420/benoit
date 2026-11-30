@@ -82,6 +82,19 @@ std::string encode_view(const View& v) {
     dc["block"] = v.decode.block;
     dc["iterations"] = v.decode.iterations;
     j["decode"] = dc;
+    nlohmann::ordered_json bl;   // s008
+    bl["on"] = v.blend.on;
+    bl["base"] = v.blend.base == MaskBase::Photo ? "photo" : v.blend.base == MaskBase::Fractal ? "fractal" : "subject";
+    bl["strokes"] = nlohmann::ordered_json::array();
+    for (const auto& st : v.blend.strokes) {
+        nlohmann::ordered_json o;
+        o["fractal"] = st.fractal;
+        o["radius"] = st.radius;
+        o["hardness"] = st.hardness;
+        o["pts"] = st.pts;
+        bl["strokes"].push_back(o);
+    }
+    j["blend"] = bl;
     return j.dump(2) + "\n";
 }
 
@@ -168,6 +181,30 @@ std::optional<View> decode_view(const std::string& text, std::string* error) {
         take(dc, "iterations", it);
         if (std::find(std::begin(kDecodeBlocks), std::end(kDecodeBlocks), b) != std::end(kDecodeBlocks)) v.decode.block = b;
         v.decode.iterations = std::clamp(it, kMinDecodeIter, kMaxDecodeIter);
+    }
+    if (j.contains("blend") && j["blend"].is_object()) {   // s008
+        const auto& bl = j["blend"];
+        take(bl, "on", v.blend.on);
+        std::string base = "subject";
+        take(bl, "base", base);
+        v.blend.base = base == "photo" ? MaskBase::Photo : base == "fractal" ? MaskBase::Fractal : MaskBase::Subject;
+        if (bl.contains("strokes") && bl["strokes"].is_array())
+            for (const auto& o : bl["strokes"]) {
+                if (!o.is_object() || !o.contains("pts") || !o["pts"].is_array()) continue;
+                Stroke st;
+                take(o, "fractal", st.fractal);
+                double r = st.radius, hd = st.hardness;
+                take(o, "radius", r);
+                take(o, "hardness", hd);
+                if (!std::isfinite(r) || !std::isfinite(hd)) continue;
+                st.radius = static_cast<float>(std::clamp(r, kMinBrush, kMaxBrush));
+                st.hardness = static_cast<float>(std::clamp(hd, 0.0, 1.0));
+                bool ok = o["pts"].size() % 2 == 0 && !o["pts"].empty() && o["pts"].size() / 2 <= kMaxStrokePoints;
+                for (const auto& x : o["pts"]) ok = ok && finite_num(x);
+                if (!ok) continue;
+                for (const auto& x : o["pts"]) st.pts.push_back(static_cast<float>(x.get<double>()));
+                v.blend.strokes.push_back(std::move(st));
+            }
     }
     return v;
 }

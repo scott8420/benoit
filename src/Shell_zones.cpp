@@ -89,6 +89,11 @@ void Shell::build_header() {  // zone: family / palette / iterations / home / un
     m_decode_button.set_popover(m_decode_panel);
     m_decode_button.set_visible(false);
     header->pack_start(m_decode_button);
+    m_blend_button.set_icon_name("document-edit-symbolic");
+    m_blend_button.set_tooltip_text("Blend -- the photo over the fractal, and where it gives way  (B paints)");
+    m_blend_button.set_popover(m_blend_panel);
+    m_blend_button.set_visible(false);
+    header->pack_start(m_blend_button);
     {
         m_iterations.set_range(core::kMinIter, core::kMaxIter);
         m_iterations.set_increments(64, 512);
@@ -166,6 +171,11 @@ void Shell::build_drawers() {  // zone: overlay + two edge drawers, tabs, scrim
             "<b>Fractal decode</b>: the photo rewritten as rules and drawn back "
             "from grey. Zoom in past its pixels and the rules invent the detail. "
             "Its button holds <b>Detail</b> and <b>Steps</b>.\n\n"
+            "<b>Blend</b> (the brush button): lay the photo over the fractal and "
+            "say where the fractal shows through -- around the subject, "
+            "everywhere, or nowhere -- then <b>B</b> and paint: <b>X</b> swaps "
+            "fractal / photo, <b>[</b> <b>]</b> size the brush. A face keeps "
+            "its likeness while the rest dissolves.\n\n"
             "<b>Ctrl+S</b> saves a <i>.benoit</i> folder (the view and a copy of "
             "the photo); <b>Ctrl+O</b> opens one.\n\n"
             "Every move is a step: <b>Ctrl+Z</b> walks back, <b>Ctrl+Shift+Z</b> "

@@ -23,6 +23,7 @@
 //   * wheel zooms, arrow-key pans and iteration nudges inside 1.5 s merge
 //     into one step each (merge keys "zoom", "pan", "iter");
 //   * a no-op (zoom already at the limit, the same palette) is not a step.
+#include "core/Blend.hpp"
 #include "core/Fractal.hpp"
 #include "core/Ifs.hpp"
 #include "core/Palette.hpp"
@@ -66,6 +67,7 @@ struct View {
     Trap        trap;                            // s005: the photo orbit trap (trap.photo is THE photo)
     Ifs         ifs = ifs_preset("Fern", 1.0);   // s006: the maps the IFS family draws
     DecodeParams decode;                         // s007: the fractal decode (frame: ifs.frame_h)
+    Blend       blend;                           // s008: the photo over the fractal, and its mask
     bool operator==(const View&) const = default;
 
     double magnification() const { return 3.0 / span; }
@@ -190,6 +192,18 @@ bool ifs_flip(DocJournal& j, Document& d, std::size_t i);
 // clamp to [kMinDecodeIter, kMaxDecodeIter], slider drags merge ("decodeiter").
 bool decode_block(DocJournal& j, Document& d, int block);
 bool decode_iterations(DocJournal& j, Document& d, int n);
+// s008 -- blend / mask. blend_on lays the photo over the fractal in its
+// frame; blend_base picks where the mask starts; a brush stroke is ONE step,
+// like a pan: stroke_begin (turns the blend on, starts the stroke at (u, v),
+// photo coordinates), stroke_to per pointer motion, stroke_end; cancel
+// keeps nothing. blend_clear drops the strokes (the base stays).
+bool blend_on(DocJournal& j, Document& d, bool on);
+bool blend_base(DocJournal& j, Document& d, MaskBase base);
+void stroke_begin(DocJournal& j, Document& d, const Stroke& brush, double u, double v);
+void stroke_to(DocJournal& j, Document& d, double u, double v);
+bool stroke_end(DocJournal& j);
+void stroke_cancel(DocJournal& j);
+bool blend_clear(DocJournal& j, Document& d);
 // s006: all the maps at once (Auto-fit); refused if they would not draw.
 bool ifs_set_maps(DocJournal& j, Document& d, const std::vector<Map>& maps, const std::string& label);
 // s006 ship 2: a drag of the collage editor is ONE step, like a pan: begin

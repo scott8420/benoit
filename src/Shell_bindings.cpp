@@ -81,6 +81,14 @@ void Shell::bind_actions() {  // bindings: actions, model hooks, undo keys
     });
     m_explorer.set_on_selection([this] { sync_controls(); });
 
+    // s008: blend / mask. The subject (for "around the subject") is the one
+    // auto-fit uses; the brush and the paint mode are the window's.
+    m_explorer.set_mask_source([this] { return subject_mask(); });
+    m_act_paint = add_action_bool("paint-mask", sigc::mem_fun(*this, &Shell::on_toggle_paint), false);
+    m_blend_panel.set_on_paint([this](bool on) { if (on != m_explorer.painting()) on_toggle_paint(); });
+    m_blend_panel.set_on_brush([this](const core::Stroke& b) { m_explorer.set_brush(b); });
+    m_explorer.set_on_brush([this] { sync_controls(); });
+
     // A picture dropped anywhere on the window: the same as Open photo.
     auto drop = Gtk::DropTarget::create(Gio::File::get_type(), Gdk::DragAction::COPY);
     drop->signal_drop().connect([this](const Glib::ValueBase& value, double, double) {
@@ -137,6 +145,8 @@ void Shell::bind_actions() {  // bindings: actions, model hooks, undo keys
             if ((keyval == GDK_KEY_e || keyval == GDK_KEY_E) && mods == Gdk::ModifierType{} &&
                 m_doc.view().family == core::Family::Ifs)
                 act = "win.edit-maps";
+            if ((keyval == GDK_KEY_b || keyval == GDK_KEY_B) && mods == Gdk::ModifierType{})
+                act = "win.paint-mask";   // s008
             if (!act || focus_is_text()) return false;
             if (auto lg = log::get(log::Area::Shell)) lg->info("window key -> {}", act);
             activate_action(act);

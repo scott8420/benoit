@@ -7,7 +7,7 @@ fractal-decode rebuild, masking where the fractal takes over.
 
 Named for Benoit Mandelbrot. gtkmm 4 / C++23, started from the Cairn seed.
 
-**Status:** s007 -- the explorer: Mandelbrot, Julia, Burning Ship, Tricorn,
+**Status:** s008 -- the explorer: Mandelbrot, Julia, Burning Ship, Tricorn,
 Multibrot³ and Newton, drawn live on the GPU (the CPU past single
 precision). Drag to pan, scroll to zoom, Shift/Ctrl+drag a box to zoom in/out,
 hover the Mandelbrot to preview its Julia sets, right-click to open one, edit
@@ -18,7 +18,9 @@ a tree, Sierpinski) drawn with the chaos game and coloured from the photo; a
 collage editor to lay the copies over the photo by hand, or auto-fit them to
 its subject; and "The maths" in the F9 drawer. s007: fractal decode -- the
 photo rewritten as self-similar rules and drawn back from grey; zoom in past
-its pixels and the rules invent the detail. Blend / mask comes next (s008).
+its pixels and the rules invent the detail. s008: blend / mask -- lay the
+photo over the fractal and paint where the fractal shows through; a face
+keeps its likeness while the rest dissolves. Export comes next (s009).
 
 ## Build
 

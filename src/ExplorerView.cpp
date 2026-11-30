@@ -150,7 +150,9 @@ void ExplorerView::draw_box(const Cairo::RefPtr<Cairo::Context>& cr) {
 }
 
 void ExplorerView::draw_overlays(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h) {
+    draw_blend(cr, w, h);
     if (collage_on()) draw_collage(cr, w, h);
+    if (m_paint) draw_brush(cr, w, h);
     draw_box(cr);
 }
 
@@ -163,6 +165,10 @@ bool ExplorerView::cancel_drag() {
     case Drag::Pan:
         m_drag = Drag::None;
         core::doc::pan_cancel(m_journal);   // the view goes back, no step
+        return true;
+    case Drag::Paint:
+        m_drag = Drag::None;
+        core::doc::stroke_cancel(m_journal);   // the stroke goes, no step
         return true;
     case Drag::BoxIn: case Drag::BoxOut:
         m_drag = Drag::None;
@@ -266,6 +272,15 @@ void ExplorerView::build_input() {
             }
             select_map(-1);   // empty canvas: let go, and pan as usual
         }
+        if (!shift && !ctrl && m_paint) {
+            double u = 0, v = 0;
+            if (photo_uv(x, y, u, v)) {
+                m_drag = Drag::Paint;
+                m_last_u = u; m_last_v = v;
+                core::doc::stroke_begin(m_journal, m_doc, m_brush, u, v);
+            }
+            return;
+        }
         if (shift || ctrl) {
             m_drag = ctrl ? Drag::BoxOut : Drag::BoxIn;
             m_bx0 = m_bx1 = x;
@@ -275,8 +290,22 @@ void ExplorerView::build_input() {
         m_drag = Drag::Pan;
         core::doc::pan_begin(m_journal, m_doc);
     });
-    drag->signal_drag_update().connect([this](double dx, double dy) {
+    drag->signal_drag_update().connect([this, g = drag.get()](double dx, double dy) {
         switch (m_drag) {
+        case Drag::Paint: {
+            double sx = 0, sy = 0, u = 0, v = 0;
+            g->get_start_point(sx, sy);
+            m_px = sx + dx; m_py = sy + dy;
+            if (!photo_uv(m_px, m_py, u, v)) break;
+            // A point per quarter brush radius is plenty: the brush does not pile up.
+            if (std::hypot(u - m_last_u, (v - m_last_v) * m_doc.view().ifs.frame_h) < 0.25 * m_brush.radius) {
+                queue_draw();   // the brush circle follows anyway
+                break;
+            }
+            m_last_u = u; m_last_v = v;
+            core::doc::stroke_to(m_journal, m_doc, u, v);
+            break;
+        }
         case Drag::Pan:
             core::doc::pan_to(m_journal, m_doc, dx, dy, view_w(), view_h());
             break;
@@ -319,6 +348,8 @@ void ExplorerView::build_input() {
             core::doc::map_drag_end(m_journal);   // one step per drag of a copy
         } else if (was == Drag::Pan) {
             core::doc::pan_end(m_journal);   // whatever moved is kept, as one step
+        } else if (was == Drag::Paint) {
+            core::doc::stroke_end(m_journal);   // one step per stroke
         } else if (was == Drag::BoxIn || was == Drag::BoxOut) {
             queue_draw();                    // the box goes away either way
             core::doc::zoom_to_box(m_journal, m_doc, m_bx0, m_by0, m_bx1, m_by1,
@@ -328,6 +359,26 @@ void ExplorerView::build_input() {
     drag->signal_drag_end().connect([finish](double, double) { finish(); });
     drag->signal_cancel().connect([finish](const Gdk::EventSequence*) { finish(); });
     add_controller(drag);
+
+    // s008: the middle button pans, in any mode (painting takes the left).
+    auto mid = Gtk::GestureDrag::create();
+    mid->set_button(GDK_BUTTON_MIDDLE);
+    mid->signal_drag_begin().connect([this](double, double) {
+        if (m_drag != Drag::None) return;
+        m_drag = Drag::Pan;
+        core::doc::pan_begin(m_journal, m_doc);
+    });
+    mid->signal_drag_update().connect([this](double dx, double dy) {
+        if (m_drag == Drag::Pan) core::doc::pan_to(m_journal, m_doc, dx, dy, view_w(), view_h());
+    });
+    const auto mid_end = [this] {
+        if (m_drag != Drag::Pan) return;
+        m_drag = Drag::None;
+        core::doc::pan_end(m_journal);
+    };
+    mid->signal_drag_end().connect([mid_end](double, double) { mid_end(); });
+    mid->signal_cancel().connect([mid_end](const Gdk::EventSequence*) { mid_end(); });
+    add_controller(mid);
 
     // Right-click on the Mandelbrot: the Julia set for that point.
     auto click = Gtk::GestureClick::create();
@@ -354,6 +405,7 @@ void ExplorerView::build_input() {
     auto motion = Gtk::EventControllerMotion::create();
     motion->signal_motion().connect([this](double x, double y) {
         m_px = x; m_py = y;
+        if (m_paint) queue_draw();   // the brush follows the pointer
         if (collage_on() && m_drag == Drag::None) {
             const Hit h = hit_test(x, y);
             set_cursor(h.kind == Drag::MapMove ? "move" : h.kind == Drag::MapScale ? "nwse-resize"
@@ -363,6 +415,7 @@ void ExplorerView::build_input() {
     });
     motion->signal_leave().connect([this] {
         m_px = m_py = -1;
+        if (m_paint) queue_draw();
         if (m_on_hover) m_on_hover(std::nullopt);
     });
     add_controller(motion);
@@ -377,7 +430,12 @@ bool ExplorerView::on_key(guint keyval, Gdk::ModifierType state) {
     if (keyval == GDK_KEY_Escape && cancel_drag()) return true;
     const auto mods = state & (Gdk::ModifierType::CONTROL_MASK | Gdk::ModifierType::ALT_MASK);
     if (mods != Gdk::ModifierType{}) return false;   // chords belong to the window
+    if (m_paint && on_paint_key(keyval)) return true;
     if (collage_on() && on_collage_key(keyval)) return true;
+    if (keyval == GDK_KEY_b || keyval == GDK_KEY_B) {   // s008: paint the mask
+        activate_action("win.paint-mask");
+        return true;
+    }
     if (keyval == GDK_KEY_e || keyval == GDK_KEY_E) {   // s006: the collage editor
         activate_action("win.edit-maps");
         return true;
@@ -574,6 +632,123 @@ bool ExplorerView::on_collage_key(guint keyval) {
     default:
         return false;
     }
+}
+
+// ── blend / mask (s008) ────────────────────────────────────────────────────
+void ExplorerView::set_painting(bool on) {
+    if (on == m_paint) return;
+    if (!on && m_drag == Drag::Paint) cancel_drag();
+    m_paint = on;
+    set_cursor(on ? "crosshair" : "default");
+    queue_draw();
+}
+
+void ExplorerView::set_brush(const core::Stroke& b) {
+    m_brush = b;
+    m_brush.pts.clear();
+    m_brush.radius = static_cast<float>(std::clamp(static_cast<double>(m_brush.radius), core::kMinBrush, core::kMaxBrush));
+    m_brush.hardness = std::clamp(m_brush.hardness, 0.0f, 1.0f);
+    if (m_paint) queue_draw();
+}
+
+bool ExplorerView::photo_uv(double x, double y, double& u, double& v) {
+    const core::View now = m_doc.view();
+    const auto photo = m_photo_source && !now.trap.photo.empty() ? m_photo_source(now.trap.photo) : nullptr;
+    if (!photo || photo->empty()) return false;
+    const core::Frame f = core::photo_frame(now, static_cast<double>(photo->h) / photo->w);
+    const core::Pt p = core::to_plane(now, x, y, view_w(), view_h());
+    u = (p.x - (f.cx - f.w / 2)) / f.w;
+    v = ((f.cy + f.h / 2) - p.y) / f.h;
+    return std::isfinite(u) && std::isfinite(v);
+}
+
+bool ExplorerView::on_paint_key(guint keyval) {
+    switch (keyval) {
+    case GDK_KEY_x: case GDK_KEY_X:
+        m_brush.fractal = !m_brush.fractal;
+        break;
+    case GDK_KEY_bracketleft:
+        m_brush.radius = static_cast<float>(std::max(core::kMinBrush, m_brush.radius / 1.25));
+        break;
+    case GDK_KEY_bracketright:
+        m_brush.radius = static_cast<float>(std::min(core::kMaxBrush, m_brush.radius * 1.25));
+        break;
+    case GDK_KEY_Escape:
+        activate_action("win.paint-mask");   // leave painting
+        return true;
+    default:
+        return false;
+    }
+    queue_draw();
+    if (m_on_brush) m_on_brush();
+    return true;
+}
+
+// The photo over the picture, see-through where the mask says fractal. Made
+// at device pixels and kept until the view, the size or the photo changes.
+void ExplorerView::draw_blend(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h) {
+    const core::View now = m_doc.view();
+    if (!now.blend.on || now.trap.photo.empty() || !m_photo_source) return;
+    const auto photo = m_photo_source(now.trap.photo);
+    if (!photo || photo->empty()) return;
+    const core::Mask* subject = m_mask_source ? m_mask_source() : nullptr;
+    const int sf = std::max(get_scale_factor(), 1);
+    const int dw = w * sf, dh = h * sf;
+    if (dw <= 0 || dh <= 0) return;
+    if (m_layer.empty() || !(now == m_layer_view) || m_layer_w != dw || m_layer_h != dh ||
+        m_layer_photo != photo.get() || m_layer_subject != subject) {
+        const auto& mask = m_mask_cache.get(now.blend, static_cast<double>(photo->h) / photo->w, subject);
+        core::blend_layer(now, dw, dh, *photo, mask, m_layer);
+        m_layer_view = now; m_layer_w = dw; m_layer_h = dh;
+        m_layer_photo = photo.get(); m_layer_subject = subject;
+    }
+    auto surf = Cairo::ImageSurface::create(reinterpret_cast<unsigned char*>(m_layer.px.data()),
+                                            Cairo::Surface::Format::ARGB32, m_layer.w, m_layer.h, m_layer.w * 4);
+    cr->save();
+    cr->scale(1.0 / sf, 1.0 / sf);
+    cr->set_source(surf, 0, 0);
+    cr->paint();
+    cr->restore();
+}
+
+// While painting: the photo's frame, dashed, and the brush as a circle --
+// solid for the fractal, dashed for the photo, the inner ring its hard core.
+void ExplorerView::draw_brush(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h) {
+    const core::View now = m_doc.view();
+    const auto photo = m_photo_source && !now.trap.photo.empty() ? m_photo_source(now.trap.photo) : nullptr;
+    if (!photo || photo->empty()) return;
+    const core::Frame f = core::photo_frame(now, static_cast<double>(photo->h) / photo->w);
+    const core::Pt a = core::to_pixel(now, f.cx - f.w / 2, f.cy + f.h / 2, w, h);
+    const core::Pt b = core::to_pixel(now, f.cx + f.w / 2, f.cy - f.h / 2, w, h);
+    const auto line = [&](bool dashed) {
+        cr->set_dash(dashed ? std::vector<double>{5.0, 4.0} : std::vector<double>{}, 0);
+        cr->set_line_width(3);
+        cr->set_source_rgba(0, 0, 0, 0.55);
+        cr->stroke_preserve();
+        cr->set_line_width(1.25);
+        cr->set_source_rgba(1, 1, 1, 0.9);
+        cr->stroke();
+    };
+    cr->save();
+    if (std::fabs(b.x - a.x) < 1e5 && std::fabs(b.y - a.y) < 1e5) {
+        cr->rectangle(a.x + 0.5, a.y + 0.5, b.x - a.x, b.y - a.y);
+        line(true);
+    }
+    if (m_px >= 0 && m_py >= 0) {
+        const double r = m_brush.radius * f.w / now.span * h;
+        if (r > 0.5 && r < 1e5) {
+            cr->arc(m_px, m_py, r, 0, 2 * M_PI);
+            line(!m_brush.fractal);
+            if (m_brush.hardness > 0.05f && m_brush.hardness < 0.95f) {
+                cr->arc(m_px, m_py, r * m_brush.hardness, 0, 2 * M_PI);
+                cr->set_dash(std::vector<double>{2.0, 3.0}, 0);
+                cr->set_line_width(1);
+                cr->set_source_rgba(1, 1, 1, 0.6);
+                cr->stroke();
+            }
+        }
+    }
+    cr->restore();
 }
 
 }  // namespace benoit

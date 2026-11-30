@@ -6,6 +6,7 @@
 #include "PaletteEditor.hpp"
 #include "IfsPanel.hpp"
 #include "DecodePanel.hpp"
+#include "BlendPanel.hpp"
 #include "PhotoPanel.hpp"
 #include "Photos.hpp"
 #include "core/Collage.hpp"  // s006: auto-fit
@@ -108,6 +109,7 @@ private:
     void on_toggle_gpu();                        // category: handler: View > Draw with the GPU
     void on_toggle_preview();                    // category: handler: View > Julia preview
     void on_toggle_edit_maps();                  // category: handler: E / Maps popover -- the collage editor
+    void on_toggle_paint();                      // category: handler: B / Blend popover -- paint the mask
     void on_toggle_left_drawer();                // category: handler: tab / F9 / menu
     void on_toggle_right_drawer();               // category: handler: tab / Shift+F9 / menu
     void on_close_drawers();                     // category: handler: scrim click / Esc
@@ -148,6 +150,8 @@ private:
     IfsPanel            m_ifs_panel{m_doc, m_journal};
     widgets::MenuButton m_decode_button;       // s007: shows while the family is Fractal decode
     DecodePanel         m_decode_panel{m_doc, m_journal};
+    widgets::MenuButton m_blend_button;        // s008: shows while there is a photo
+    BlendPanel          m_blend_panel{m_doc, m_journal};
     std::shared_ptr<const core::Image> m_mask_photo;   // s006: the photo m_mask was found in
     core::Mask          m_mask;                         // its subject, for auto-fit and the score
     widgets::SpinButton m_iterations;
@@ -171,6 +175,7 @@ private:
     bool                m_use_preview = true; // the menu's "Julia preview" (a preference, not a step)
     Glib::RefPtr<Gio::SimpleAction> m_act_preview;
     Glib::RefPtr<Gio::SimpleAction> m_act_edit_maps;   // s006: the collage editor (a mode, not a step)
+    Glib::RefPtr<Gio::SimpleAction> m_act_paint;       // s008: painting the mask (a mode, not a step)
     std::optional<core::Pt> m_hover;
     double              m_render_ms = 0;
     int                 m_render_w = 0, m_render_h = 0;
