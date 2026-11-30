@@ -78,6 +78,10 @@ std::string encode_view(const View& v) {
     f["maps"]    = nlohmann::ordered_json::array();
     for (const auto& m : v.ifs.maps) f["maps"].push_back({m.a, m.b, m.c, m.d, m.e, m.f});
     j["ifs"] = f;
+    nlohmann::ordered_json dc;   // s007
+    dc["block"] = v.decode.block;
+    dc["iterations"] = v.decode.iterations;
+    j["decode"] = dc;
     return j.dump(2) + "\n";
 }
 
@@ -156,6 +160,14 @@ std::optional<View> decode_view(const std::string& text, std::string* error) {
         // Maps that would not draw (none, too many, one that grows) -> the fern.
         v.ifs = ifs_ok(s) ? s : ifs_preset("Fern", s.frame_h);
         v.ifs.colour = s.colour;
+    }
+    if (j.contains("decode") && j["decode"].is_object()) {   // s007
+        const auto& dc = j["decode"];
+        int b = v.decode.block, it = v.decode.iterations;
+        take(dc, "block", b);
+        take(dc, "iterations", it);
+        if (std::find(std::begin(kDecodeBlocks), std::end(kDecodeBlocks), b) != std::end(kDecodeBlocks)) v.decode.block = b;
+        v.decode.iterations = std::clamp(it, kMinDecodeIter, kMaxDecodeIter);
     }
     return v;
 }

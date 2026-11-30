@@ -44,6 +44,15 @@ inline constexpr double kMaxSpan = 20.0;
 inline constexpr int    kMinIter = 16;
 inline constexpr int    kMaxIter = 20000;
 
+// s007: how the photo's fractal code is made and read back.
+inline constexpr int kDecodeBlocks[] = {4, 8, 16};   // fine .. coarse
+inline constexpr int kMinDecodeIter = 0, kMaxDecodeIter = 16;
+struct DecodeParams {
+    int block      = 8;    // range block side, encode pixels: detail vs. paint
+    int iterations = 10;   // steps from grey: few = the photo still emerging
+    bool operator==(const DecodeParams&) const = default;
+};
+
 struct View {
     Family      family   = Family::Mandelbrot;
     double      cx       = -0.6;     // centre (real)
@@ -56,6 +65,7 @@ struct View {
     Palette     palette  = palettes().front();   // s004: the palette itself, editable
     Trap        trap;                            // s005: the photo orbit trap (trap.photo is THE photo)
     Ifs         ifs = ifs_preset("Fern", 1.0);   // s006: the maps the IFS family draws
+    DecodeParams decode;                         // s007: the fractal decode (frame: ifs.frame_h)
     bool operator==(const View&) const = default;
 
     double magnification() const { return 3.0 / span; }
@@ -176,6 +186,10 @@ bool ifs_remove_map(DocJournal& j, Document& d, std::size_t i);
 bool ifs_set_map(DocJournal& j, Document& d, std::size_t i, const Map& m, const std::string& label);
 bool ifs_colour(DocJournal& j, Document& d, Ifs::Colour c);
 bool ifs_flip(DocJournal& j, Document& d, std::size_t i);
+// s007 -- the fractal decode. Block is one of kDecodeBlocks; iterations
+// clamp to [kMinDecodeIter, kMaxDecodeIter], slider drags merge ("decodeiter").
+bool decode_block(DocJournal& j, Document& d, int block);
+bool decode_iterations(DocJournal& j, Document& d, int n);
 // s006: all the maps at once (Auto-fit); refused if they would not draw.
 bool ifs_set_maps(DocJournal& j, Document& d, const std::vector<Map>& maps, const std::string& label);
 // s006 ship 2: a drag of the collage editor is ONE step, like a pan: begin

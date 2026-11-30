@@ -25,7 +25,7 @@ bool in_main_bulbs(double x, double y) {
 
 double escape(Family f, double x, double y, double jr, double ji, int max_iter) {
     if (f == Family::Newton) { int root = 0; return newton(x, y, max_iter, root); }
-    if (f == Family::Ifs) return kInside;   // not a per-point family: core::chaos_game
+    if (f == Family::Ifs || f == Family::Decode) return kInside;   // not per-point: chaos_game / pifs_decode
     double zr = 0, zi = 0, cr = x, ci = y;
     switch (f) {
     case Family::Julia:
@@ -43,6 +43,7 @@ double escape(Family f, double x, double y, double jr, double ji, int max_iter) 
     case Family::Multibrot3:
     case Family::Newton:
     case Family::Ifs:
+    case Family::Decode:
         break;
     }
     const bool fold  = (f == Family::BurningShip);
@@ -109,6 +110,7 @@ std::string_view family_name(Family f) {
     case Family::Multibrot3:  return "Multibrot\u00b3";
     case Family::Newton:      return "Newton";
     case Family::Ifs:         return "IFS";
+    case Family::Decode:      return "Fractal decode";
     }
     return "Mandelbrot";
 }
@@ -122,7 +124,7 @@ bool family_from_name(std::string_view name, Family& out) {
 const std::vector<Family>& families() {
     static const std::vector<Family> all = {Family::Mandelbrot, Family::Julia, Family::BurningShip,
                                               Family::Tricorn, Family::Multibrot3, Family::Newton,
-                                              Family::Ifs};
+                                              Family::Ifs, Family::Decode};
     return all;
 }
 

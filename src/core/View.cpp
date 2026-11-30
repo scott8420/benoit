@@ -27,7 +27,8 @@ View home_of(const View& v, Family f) {
     case Family::Tricorn:     h.cx = -0.3;  h.cy = 0.0;  h.span = 3.6; break;
     case Family::Multibrot3:  h.cx = 0.0;   h.cy = 0.0;  h.span = 3.0; break;
     case Family::Newton:      h.cx = 0.0;   h.cy = 0.0;  h.span = 3.0; break;
-    case Family::Ifs:         h.cx = 0.0;   h.cy = 0.0;  h.span = 1.1 * std::max(v.ifs.frame_h, 0.7); break;
+    case Family::Ifs:
+    case Family::Decode:      h.cx = 0.0;   h.cy = 0.0;  h.span = 1.1 * std::max(v.ifs.frame_h, 0.7); break;
     }
     return h;
 }
@@ -93,7 +94,7 @@ View boxed(View v, double x0, double y0, double x1, double y1, int w, int h, boo
 
 bool fp32_can_draw(const View& v, int h_px) {
     if (h_px <= 0) return false;
-    if (v.family == Family::Ifs) return false;   // s006: the chaos game is the CPU's
+    if (v.family == Family::Ifs || v.family == Family::Decode) return false;   // s006/7: the CPU's
     const double pixel = v.span / h_px;
     const double at = std::max({1.0, std::fabs(v.cx), std::fabs(v.cy), std::fabs(v.jr), std::fabs(v.ji)});
     if (pixel < 4e-7 * at) return false;
@@ -277,6 +278,18 @@ bool ifs_set_map(DocJournal& j, Document& d, std::size_t i, const Map& m, const 
     v.ifs.maps[i] = m;
     return write(j, d, label, v, "map" + std::to_string(i));
 }
+bool decode_block(DocJournal& j, Document& d, int block) {
+    View v = d.view();
+    if (std::find(std::begin(kDecodeBlocks), std::end(kDecodeBlocks), block) == std::end(kDecodeBlocks)) return false;
+    v.decode.block = block;
+    return write(j, d, block == 4 ? "Fine blocks" : block == 8 ? "Medium blocks" : "Coarse blocks", v);
+}
+bool decode_iterations(DocJournal& j, Document& d, int n) {
+    View v = d.view();
+    v.decode.iterations = std::clamp(n, kMinDecodeIter, kMaxDecodeIter);
+    return write(j, d, "Decode steps", v, "decodeiter");
+}
+
 bool ifs_flip(DocJournal& j, Document& d, std::size_t i) {
     View v = d.view();
     if (i >= v.ifs.maps.size()) return false;
@@ -351,6 +364,8 @@ const std::vector<Verb>& verbs() {
              Map m = d.view().ifs.maps[0]; m.e += 0.1; ifs_set_map(j, d, 0, m, "Move map"); }},
         {"ifs_colour",     [](DocJournal& j, Document& d) { ifs_colour(j, d, Ifs::Colour::Maps); }},
         {"ifs_flip",       [](DocJournal& j, Document& d) { ifs_flip(j, d, 2); }},
+        {"decode_block",   [](DocJournal& j, Document& d) { decode_block(j, d, 16); }},
+        {"decode_iterations", [](DocJournal& j, Document& d) { decode_iterations(j, d, 3); decode_iterations(j, d, 5); }},
         {"ifs_set_maps",   [](DocJournal& j, Document& d) {
              ifs_set_maps(j, d, core::ifs_preset("Quarters", d.view().ifs.frame_h).maps, "Auto-fit"); }},
         {"map_drag",       [](DocJournal& j, Document& d) {

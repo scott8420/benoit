@@ -94,8 +94,15 @@ void Shell::sync_controls() {  // helper
         }
         m_ifs_panel.set_score(score);
     }
-    m_iterations.set_sensitive(!ifs);   // the chaos game has no iteration count
-    m_auto_iter.set_sensitive(!ifs);
+    const bool dec = v.family == core::Family::Decode;
+    m_decode_button.set_visible(dec);
+    m_decode_panel.refresh(!v.trap.photo.empty() && m_photos.get(v.trap.photo));
+    // The chaos game has no iteration count; the decode has its own steps.
+    m_iterations.set_sensitive(!ifs && !dec);
+    m_auto_iter.set_sensitive(!ifs && !dec);
+    // The decode is the photo's own colours: the palette has nothing to paint.
+    m_palette.set_visible(!dec);
+    m_palette_button.set_visible(!dec);
     refresh_maths();
     m_photo_panel.refresh(v.trap.photo.empty() ? std::string() : (m_photos.get(v.trap.photo) ? std::string() : m_photos.error(v.trap.photo)));
     // The field shows what the renderer uses -- the automatic count while
@@ -111,9 +118,17 @@ void Shell::update_status() {  // helper
     std::string s{core::family_name(v.family)};
     if (v.family == core::Family::Julia) s += "  c = " + cx_text(v.jr, v.ji, 4);
     // The IFS's x1 is its own home framing, not the Mandelbrot's 3 units.
-    s += "   " + mag_text(v.family == core::Family::Ifs ? core::home_of(v).span / v.span : v.magnification());
+    const bool framed = v.family == core::Family::Ifs || v.family == core::Family::Decode;
+    s += "   " + mag_text(framed ? core::home_of(v).span / v.span : v.magnification());
     if (v.family == core::Family::Ifs)
         s += std::format("   {} map{}", v.ifs.maps.size(), v.ifs.maps.size() == 1 ? "" : "s");
+    else if (v.family == core::Family::Decode) {
+        if (m_photos.get(v.trap.photo))
+            s += std::format("   {} px blocks, {} step{}", v.decode.block, v.decode.iterations,
+                             v.decode.iterations == 1 ? "" : "s");
+        else
+            s += "   open a photo (Ctrl+Shift+O)";
+    }
     else if (v.trap.on && v.family != core::Family::Newton && m_photos.get(v.trap.photo)) s += "   photo trap";
     if (m_hover) s += "   " + cx_text(m_hover->x, m_hover->y, digits_for(v.span));
     if (!m_explorer.cpu_active())  s += "   GPU";

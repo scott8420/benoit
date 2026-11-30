@@ -13,6 +13,7 @@
 
 #include "core/Bundle.hpp"
 #include "core/Collage.hpp"
+#include "core/Pifs.hpp"
 #include "core/Drawers.hpp"
 #include "core/Fractal.hpp"
 #include "core/Palette.hpp"
@@ -665,7 +666,7 @@ int main() {
         std::cout << "\n-- s006: IFS and the chaos game --\n";
         using core::Ifs; using core::Map;
         check("ifs: the family is listed and named", core::family_name(core::Family::Ifs) == "IFS" &&
-              core::families().back() == core::Family::Ifs);
+              std::find(core::families().begin(), core::families().end(), core::Family::Ifs) != core::families().end());
         bool presets_ok = true;
         for (const auto& name : core::ifs_presets()) {
             const Ifs s = core::ifs_preset(name, 0.75);
@@ -824,6 +825,95 @@ int main() {
     }
 
     {
+        std::cout << "\n-- s007: fractal decode --\n";
+        // A photo with structure: a diagonal gradient, a disc, a bar.
+        core::Image ph; ph.w = 160; ph.h = 120; ph.px.resize(160 * 120);
+        for (int y = 0; y < 120; ++y)
+            for (int x = 0; x < 160; ++x) {
+                core::Rgb c{static_cast<std::uint8_t>(x * 255 / 159), static_cast<std::uint8_t>(y * 2), 90};
+                if ((x - 60) * (x - 60) + (y - 60) * (y - 60) < 30 * 30) c = {240, 220, 40};
+                if (y > 95 && y < 105) c = {20, 30, 160};
+                ph.px[static_cast<std::size_t>(y) * 160 + x] = core::pack(c);
+            }
+        const core::PifsCode code = core::pifs_encode(ph, 8, 3);
+        check("pifs: the code is whole blocks", code.w == 160 && code.h == 120 && code.block == 8 &&
+              code.blocks.size() == 20u * 15u, std::to_string(code.w) + "x" + std::to_string(code.h));
+        bool contract = true;
+        for (const auto& b : code.blocks)
+            for (int c = 0; c < 3; ++c) contract = contract && std::fabs(b.s[c]) <= core::kMaxContrast + 1e-6;
+        check("pifs: every block shrinks (|s| < 1): decoding converges", contract);
+        core::Image d10, d16, d0;
+        core::pifs_decode(code, 160, 120, 10, d10, 3);
+        core::pifs_decode(code, 160, 120, 16, d16, 3);
+        core::pifs_decode(code, 160, 120, 0, d0, 3);
+        const double err = core::image_difference(d10, ph);
+        check("pifs: decoded from grey, it is the photo again", err < 10.0, std::to_string(err));
+        check("pifs: zero steps is the grey it starts from", d0.px.front() == core::pack({128, 128, 128}) &&
+              core::image_difference(d0, ph) > 40);
+        check("pifs: it has converged by 10 steps", core::image_difference(d10, d16) < 1.0,
+              std::to_string(core::image_difference(d10, d16)));
+        core::Image big;
+        core::pifs_decode(code, 480, 360, 10, big, 3);
+        const double err3 = core::image_difference(core::resized(big, 160, 120), ph);
+        check("pifs: decoded at 3x, shrunk back, it still matches", big.w == 480 && err3 < 12.0, std::to_string(err3));
+        {   // s007: deep zoom refines through the code's maps instead of magnifying.
+            core::Image base, x4;
+            core::pifs_decode(code, 160, 120, 10, base, 3);
+            core::pifs_decode(code, 640, 480, 12, x4, 3);
+            core::Image r0 = x4, r2 = x4;
+            for (int y = 0; y < 480; ++y)
+                for (int x = 0; x < 640; ++x) {
+                    const double ex = (x + 0.5) / 4, ey = (y + 0.5) / 4;
+                    r0.px[static_cast<std::size_t>(y) * 640 + x] = core::pack(core::pifs_refine(code, base, ex, ey, 0));
+                    r2.px[static_cast<std::size_t>(y) * 640 + x] = core::pack(core::pifs_refine(code, base, ex, ey, 2));
+                }
+            const double e0 = core::image_difference(r0, x4), e2 = core::image_difference(r2, x4);
+            check("pifs: refine at 0 levels is the base, sampled",
+                  core::image_difference(core::resized(r0, 160, 120), base) < 3.0);
+            check("pifs: refine 2 levels deep is the 4x decode", e2 < 4.0, std::to_string(e2));
+            check("pifs: and closer to it than magnifying", e2 < e0, std::to_string(e2) + " < " + std::to_string(e0));
+        }
+        const core::PifsCode coarse = core::pifs_encode(ph, 16, 3);
+        core::Image dc;
+        core::pifs_decode(coarse, 160, 112, 10, dc, 3);
+        check("pifs: coarse blocks are rougher than fine", coarse.h == 112 &&
+              core::image_difference(dc, core::resized(ph, 160, 112)) > err - 1e-9);
+        std::atomic<bool> stop{true};
+        check("pifs: cancel stops the encode", core::pifs_encode(ph, 8, 1, &stop).empty());
+        core::Image tmp;
+        check("pifs: cancel stops the decode", !core::pifs_decode(code, 160, 120, 10, tmp, 1, &stop));
+        const auto c1 = core::pifs_code_cached(ph, 8), c2 = core::pifs_code_cached(ph, 8);
+        check("pifs: the code is cached", c1 && c1 == c2 && c1->blocks.size() == code.blocks.size());
+        const auto i1 = core::pifs_decode_cached(c1, 100, 75, 10), i2 = core::pifs_decode_cached(c1, 100, 75, 10);
+        check("pifs: the decode is cached", i1 && i1 == i2 && i1->w == 100);
+
+        core::View v; v.family = core::Family::Decode; v.ifs.frame_h = 0.75;
+        v = core::home_of(v);
+        core::Image r, none;
+        core::RenderOptions ro; ro.threads = 3; ro.photo = &ph;
+        core::render(v, 200, 150, r, ro);
+        core::RenderOptions rn; rn.threads = 3;
+        core::render(v, 200, 150, none, rn);
+        const auto centre = r.px[75 * 200 + 100 - 15];
+        check("render: Decode draws the photo in its frame", core::image_difference(r, none) > 20 &&
+              r.px[0] == core::pack(v.palette.inside) && centre != core::pack(v.palette.inside));
+        check("render: Decode with no photo is the inside colour",
+              std::all_of(none.px.begin(), none.px.end(), [&](auto p) { return p == core::pack(v.palette.inside); }));
+        check("fp32: Decode is the CPU's", !core::fp32_can_draw(v, 600));
+        {
+            using core::Document; using core::View;
+            Document d; core::DocJournal j{d};
+            d.set_door([&] { return j.open(); });
+            { Document::Loading l(d); d.put(Document::kView, View{}); }
+            check("decode verbs: only 4, 8, 16", !core::doc::decode_block(j, d, 5) && core::doc::decode_block(j, d, 4));
+            for (int k = 0; k <= 20; ++k) core::doc::decode_iterations(j, d, k);
+            check("decode verbs: steps merge and clamp", j.size() == 2 && d.view().decode.iterations == core::kMaxDecodeIter);
+            j.undo(); j.undo();
+            check("decode verbs: undo", d.view() == View{});
+        }
+    }
+
+    {
         std::cout << "\n-- s005: the .benoit bundle --\n";
         namespace fs = std::filesystem;
         using core::View;
@@ -836,6 +926,7 @@ int main() {
         v.trap = {true, "/somewhere/tree.JPG", 0.1 + 0.2, -1e-9, 0.0123456789};
         v.ifs = core::reframed(core::ifs_preset("Tree", 0.75), 1.0 / 3.0);
         v.ifs.colour = core::Ifs::Colour::Maps;
+        v.decode = {16, 4};
         {
             std::string why;
             const auto back = core::decode_view(core::encode_view(v), &why);

@@ -15,6 +15,7 @@ Shell::Shell()
       m_palette_button("shell.header.palette_edit"),
       m_photo_button("shell.header.photo"),
       m_ifs_button("shell.header.ifs"),
+      m_decode_button("shell.header.decode"),
       m_iterations("shell.header.iterations"),
       m_auto_iter("shell.header.auto_iter"),
       m_home_button("shell.header.home"),

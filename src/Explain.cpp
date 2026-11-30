@@ -118,6 +118,29 @@ const char* kIfs =
     "attractor is the photo itself; move the copies and it becomes a picture of "
     "the photo made of the photo.\n\n";
 
+const char* kDecode =
+    "<b>Fractal decode: a photo stored as rules</b>\n"
+    "<span font_family='serif' size='large'>R ≈ s · turn(shrink(D)) + o</span>\n\n"
+    "Cut the photo into small square <i>range blocks</i> R. For each one, search the "
+    "photo for a <i>domain block</i> D twice as big that, shrunk to half size, turned "
+    "or mirrored one of 8 ways, then dimmed by a contrast s and brightened by an "
+    "offset o, looks most like R. Keep only where D is, which way it turns, s and o. "
+    "Those numbers are the whole photo; the pixels are thrown away. "
+    "(Arnaud Jacquin, 1990: <i>partitioned iterated function systems</i>.)\n\n"
+    "<b>Drawing it back.</b> Start from plain grey. Fill every range block from its "
+    "domain block, shrunk, turned, dimmed. Do it again on the result, and again. "
+    "Every rule shrinks and |s| &lt; 1, so the whole step is a <i>contraction</i>: "
+    "any two pictures come closer each time. Banach's fixed-point theorem (1922) "
+    "says a contraction has exactly one picture it leaves unchanged, and repeating "
+    "it from <i>anywhere</i> lands there. That picture is the photo, near enough. "
+    "Set Steps to 0, 1, 2 and watch it surface from the grey.\n\n"
+    "<b>Any size.</b> The rules don't mention pixels, only blocks and their "
+    "positions, so they can be run on a canvas of any size. Zoom in past the "
+    "camera's pixels and the decode doesn't blur: it keeps applying the rules, "
+    "and the photo grows detail it never had, made of copies of itself. "
+    "<i>Fine</i> blocks keep the likeness; <i>Coarse</i> blocks leave more to the "
+    "rules and invent more.\n\n";
+
 const char* kTrap =
     "<b>Weaving in a photo: the orbit trap</b>\n\n"
     "An orbit visits a string of points z₁, z₂, z₃, … Lay the photo on the plane as "
@@ -182,8 +205,9 @@ std::string maths_markup(core::Family f) {
     case core::Family::Multibrot3:  s = kMultibrot;   break;
     case core::Family::Newton:      s = kNewton;      break;
     case core::Family::Ifs:         s = kIfs;         break;
+    case core::Family::Decode:      s = kDecode;      break;
     }
-    if (f != core::Family::Ifs && f != core::Family::Newton) s += kTrap;
+    if (f != core::Family::Ifs && f != core::Family::Newton && f != core::Family::Decode) s += kTrap;
     s += kChaos;
     s += kNature;
     return s;

@@ -84,6 +84,11 @@ void Shell::build_header() {  // zone: family / palette / iterations / home / un
     m_ifs_button.set_popover(m_ifs_panel);
     m_ifs_button.set_visible(false);
     header->pack_start(m_ifs_button);
+    m_decode_button.set_icon_name("view-dual-symbolic");
+    m_decode_button.set_tooltip_text("Fractal decode -- detail and steps");
+    m_decode_button.set_popover(m_decode_panel);
+    m_decode_button.set_visible(false);
+    header->pack_start(m_decode_button);
     {
         m_iterations.set_range(core::kMinIter, core::kMaxIter);
         m_iterations.set_increments(64, 512);
@@ -158,6 +163,9 @@ void Shell::build_drawers() {  // zone: overlay + two edge drawers, tabs, scrim
             "The grid button holds the maps; <b>E</b> edits the collage over the "
             "photo (drag a copy, a corner, the round handle); <b>Auto-fit</b> "
             "covers the photo's subject for you.\n\n"
+            "<b>Fractal decode</b>: the photo rewritten as rules and drawn back "
+            "from grey. Zoom in past its pixels and the rules invent the detail. "
+            "Its button holds <b>Detail</b> and <b>Steps</b>.\n\n"
             "<b>Ctrl+S</b> saves a <i>.benoit</i> folder (the view and a copy of "
             "the photo); <b>Ctrl+O</b> opens one.\n\n"
             "Every move is a step: <b>Ctrl+Z</b> walks back, <b>Ctrl+Shift+Z</b> "

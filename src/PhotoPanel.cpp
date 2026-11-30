@@ -117,6 +117,7 @@ void PhotoPanel::refresh(const std::string& error) {
     else if (!error.empty()) m_name.set_text(base_name(t.photo) + " could not be read: " + error);
     else if (v.family == core::Family::Newton) m_name.set_text(base_name(t.photo) + "  (Newton has no orbit trap)");
     else if (v.family == core::Family::Ifs)    m_name.set_text(base_name(t.photo) + "  (the IFS takes its colours from it)");
+    else if (v.family == core::Family::Decode) m_name.set_text(base_name(t.photo) + "  (the decode redraws it from rules)");
     else                     m_name.set_text(base_name(t.photo));
     m_thumb.set_visible(have && error.empty());
     m_on.set_sensitive(have);

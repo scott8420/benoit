@@ -46,5 +46,11 @@ Rgb colour_at(const View& v, const Palette& pal, double x, double y, int iters,
 // Render `v` at w x h into `out` (resized). Returns false if cancelled -- the
 // image is then partial and should be thrown away.
 bool render(const View& v, int w, int h, Image& out, const RenderOptions& opt = {});
+// s007: render() for Family::Decode. The decode is never bigger than this on
+// its longest side; deeper zooms refine it with the code's own maps
+// (pifs_refine), one doubling per level, so the detail never blurs.
+inline constexpr double kMaxDecodeSide = 1024;
+inline constexpr int kMaxDecodeLevels = 40;
+bool render_decode(const View& v, int w, int h, Image& out, const RenderOptions& opt = {});
 
 }  // namespace benoit::core

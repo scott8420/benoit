@@ -183,7 +183,7 @@ void ExplorerView::request() {
         std::lock_guard lk(m_mx);
         const core::View v = m_doc.view();
         m_job = Job{v, w, h, ++m_gen, nullptr};
-        if ((v.trap.on || v.family == core::Family::Ifs) && m_photo_source) m_job->photo = m_photo_source(v.trap.photo);
+        if ((v.trap.on || v.family == core::Family::Ifs || v.family == core::Family::Decode) && m_photo_source) m_job->photo = m_photo_source(v.trap.photo);
         m_cancel = true;   // whatever is in flight is stale now
     }
     m_cv.notify_one();

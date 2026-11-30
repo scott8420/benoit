@@ -5,6 +5,7 @@
 #include "JuliaPreview.hpp"
 #include "PaletteEditor.hpp"
 #include "IfsPanel.hpp"
+#include "DecodePanel.hpp"
 #include "PhotoPanel.hpp"
 #include "Photos.hpp"
 #include "core/Collage.hpp"  // s006: auto-fit
@@ -145,6 +146,8 @@ private:
     PhotoPanel          m_photo_panel{m_doc, m_journal};
     widgets::MenuButton m_ifs_button;          // s006: shows while the family is IFS
     IfsPanel            m_ifs_panel{m_doc, m_journal};
+    widgets::MenuButton m_decode_button;       // s007: shows while the family is Fractal decode
+    DecodePanel         m_decode_panel{m_doc, m_journal};
     std::shared_ptr<const core::Image> m_mask_photo;   // s006: the photo m_mask was found in
     core::Mask          m_mask;                         // its subject, for auto-fit and the score
     widgets::SpinButton m_iterations;
