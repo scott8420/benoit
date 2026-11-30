@@ -1,0 +1,46 @@
+#pragma once
+// core::Fractal -- the escape-time families as pure functions of a point.
+// GTK-free; the selftest checks them against known points.
+//
+// Each family iterates z -> f(z) + c and reports a SMOOTH (continuous)
+// iteration count, so the palette can shade without bands:
+//
+//     mu = n + 1 - log2(log|z_n|)       (with a large bailout, |z| > 256)
+//
+// A point that never escapes inside max_iter is "inside" (kInside), and the
+// renderer paints it the palette's inside colour.
+//
+//   Mandelbrot   z0 = 0, c = the point
+//   Julia        z0 = the point, c = the view's Julia constant
+//   BurningShip  as Mandelbrot, with |Re z| and |Im z| folded before squaring
+//                (c conjugated, so the ship sails upright on screen)
+//
+// Precision: doubles all the way. Benoit does no deep zoom (REQUIREMENTS:
+// "not a two-week render"), so the view clamps its span where doubles run out
+// (View.hpp, kMinSpan).
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace benoit::core {
+
+enum class Family { Mandelbrot, Julia, BurningShip };
+
+inline constexpr double kInside = -1.0;   // escape() result for "never escaped"
+
+// The smooth iteration count at (x, y), or kInside. (jr, ji) is the Julia
+// constant; the other families ignore it.
+double escape(Family f, double x, double y, double jr, double ji, int max_iter);
+
+// Mandelbrot only: is (x, y) inside the main cardioid or the period-2 bulb?
+// Those points never escape, so the renderer skips the loop for them -- the
+// biggest single speed-up on the home view (it is most of the black).
+bool in_main_bulbs(double x, double y);
+
+// Names, for the UI and the log. family_from_name returns false on an unknown
+// name and leaves `out` alone.
+std::string_view family_name(Family f);
+bool             family_from_name(std::string_view name, Family& out);
+const std::vector<Family>& families();   // in the order the UI lists them
+
+}  // namespace benoit::core

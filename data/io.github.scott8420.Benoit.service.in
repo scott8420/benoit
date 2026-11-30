@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=io.github.scott8420.Benoit
+Exec=@BINDIR@/benoit --gapplication-service

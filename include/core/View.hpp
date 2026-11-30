@@ -1,0 +1,162 @@
+#pragma once
+// core::View + core::Document -- the explorer's state and the verbs that change
+// it. GTK-free; the selftest walks every verb through the undo gate.
+//
+// ── the view ───────────────────────────────────────────────────────────────
+// What you are looking at: the family, the centre, the SPAN (the height of the
+// window in the complex plane -- height, not a pixel size, so resizing the
+// window keeps the framing), the Julia constant, the iteration cap and the
+// palette. It is a plain value; == is the whole of "did anything change".
+//
+// ── the document ───────────────────────────────────────────────────────────
+// The store the journal (core/Undo.hpp) writes through. s002 has ONE record,
+// the view, under id "view"; s005+ add the photo, the mask, the IFS maps as
+// more records beside it, and the journal needs nothing new. The shape is
+// Cairn's Stones fixture, kept: get / put by id and by value, put() counts a
+// write made with the door shut (strays), a load says so (Loading).
+//
+// ── the verbs ──────────────────────────────────────────────────────────────
+// Every user choice in the explorer is a function here that goes through
+// Journal::run (or a gesture) -- the ONE DOOR -- and is listed in verbs(),
+// which the selftest walks. RULES: "undo from the first write".
+//   * a drag-pan is ONE step (begin at press, commit at release);
+//   * wheel zooms, arrow-key pans and iteration nudges inside 1.5 s merge
+//     into one step each (merge keys "zoom", "pan", "iter");
+//   * a no-op (zoom already at the limit, the same palette) is not a step.
+#include "core/Fractal.hpp"
+#include "core/Undo.hpp"
+
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace benoit::core {
+
+// Doubles run out near 1e-16 relative; a pixel must stay well above that, so
+// the deepest view is about 1e12 magnification (REQUIREMENTS: no deep zoom).
+inline constexpr double kMinSpan = 3e-12;
+inline constexpr double kMaxSpan = 20.0;
+inline constexpr int    kMinIter = 16;
+inline constexpr int    kMaxIter = 20000;
+
+struct View {
+    Family      family   = Family::Mandelbrot;
+    double      cx       = -0.6;     // centre (real)
+    double      cy       = 0.0;      // centre (imaginary), up is +
+    double      span     = 3.0;      // window height in the plane
+    double      jr       = -0.8;     // Julia constant
+    double      ji       = 0.156;
+    int         max_iter = 256;      // the override, used when !auto_iter
+    bool        auto_iter = true;    // s003: iterations rise with magnification
+    std::string palette  = "Ember";
+    bool operator==(const View&) const = default;
+
+    double magnification() const { return 3.0 / span; }
+    // What the renderer uses: auto_iterations(span) or the override.
+    int iterations() const;
+};
+
+// s003 (Scott: yes). Deeper views need more iterations before the edge stops
+// looking flat and black: 256 at home, ~1500 at x1e3, ~3900 at x1e6, ~10600
+// at the x1e12 limit. Grows with log10(magnification)^1.5.
+int auto_iterations(double span);
+
+// The framing a family opens at (Home). Keeps the Julia constant, the
+// iterations and the palette; resets centre and span.
+View home_of(const View& v);
+View home_of(const View& v, Family f);
+
+// ── pixels <-> the plane (w x h window, y down on screen, up in the plane) ──
+struct Pt { double x = 0, y = 0; };
+Pt   to_plane(const View& v, double px, double py, int w, int h);
+Pt   to_pixel(const View& v, double x, double y, int w, int h);
+// Zoom by `factor` (>1 in) keeping the point under (px, py) where it is.
+// The span is clamped to [kMinSpan, kMaxSpan].
+View zoomed_at(View v, double px, double py, int w, int h, double factor);
+// Move the picture by (dx, dy) pixels -- it follows the pointer.
+View panned_by(View v, double dx, double dy, int w, int h);
+// s003 box zoom. (x0,y0)-(x1,y1) is a box in window pixels, either corner
+// first. IN: zoom so the whole box fills the window (centred on the box).
+// OUT: zoom out so the whole window now fits into the box (the old centre
+// lands on the box centre). The span is clamped as in zoomed_at. A box under
+// kMinBox pixels on either side returns v unchanged -- a twitch, not a box.
+inline constexpr double kMinBox = 6.0;
+View boxed(View v, double x0, double y0, double x1, double y1, int w, int h, bool out);
+
+// s003: can single precision draw this view at this many pixels high? A
+// pixel must stay well above fp32's resolution where the view sits: under
+// ~4e-7 x max(1, |centre|, |Julia c|) the GPU's picture goes blocky and the
+// CPU (doubles) takes over. About x7500 on a 1000-px-high window.
+bool fp32_can_draw(const View& v, int h_px);
+
+// ── the store ──────────────────────────────────────────────────────────────
+class Document {
+public:
+    using Id    = std::string;
+    using Value = View;
+    static inline const Id kView = "view";
+
+    std::optional<View> get(const Id& id) const;
+    void put(const Id& id, const std::optional<View>& v);
+
+    View view() const;   // the view record (a default View if absent)
+
+    void set_door(std::function<bool()> open) { m_door = std::move(open); }
+    int  strays() const { return m_strays; }
+    struct Loading {
+        explicit Loading(Document& d) : m_d(d) { ++m_d.m_loading; }
+        ~Loading() { --m_d.m_loading; }
+        Document& m_d;
+    };
+    void set_on_change(std::function<void()> f) { m_changed = std::move(f); }
+
+private:
+    std::map<Id, View>     m_items;
+    int                    m_strays = 0;
+    int                    m_loading = 0;
+    std::function<bool()>  m_door;
+    std::function<void()>  m_changed;
+};
+
+using DocJournal = Journal<Document>;
+
+namespace doc {
+// Wheel / keys: zoom about a pixel. Bursts merge ("zoom").
+bool zoom_at(DocJournal& j, Document& d, double px, double py, int w, int h, double factor);
+// Arrow keys: nudge by pixels. Bursts merge ("pan").
+bool pan_by(DocJournal& j, Document& d, double dx, double dy, int w, int h);
+// A drag: begin at press, drag_to with the TOTAL offset since press (from the
+// view at press, so rounding never accumulates), end at release; cancel puts
+// the view back and keeps nothing.
+void pan_begin(DocJournal& j, Document& d);
+void pan_to(DocJournal& j, Document& d, double total_dx, double total_dy, int w, int h);
+bool pan_end(DocJournal& j);
+void pan_cancel(DocJournal& j);
+// The family; it opens at its home framing.
+bool set_family(DocJournal& j, Document& d, Family f);
+// From the Mandelbrot: the Julia set for the point under (px, py).
+bool julia_at(DocJournal& j, Document& d, double px, double py, int w, int h);
+// Box zoom: one step per box (Shift+drag in, Ctrl+drag out).
+bool zoom_to_box(DocJournal& j, Document& d, double x0, double y0, double x1, double y1,
+                 int w, int h, bool out);
+// The iteration override (clamped); setting it turns auto off. Nudges merge ("iter").
+bool set_iterations(DocJournal& j, Document& d, int n);
+// Auto iterations on / off. Turning auto off keeps the count you were seeing.
+bool set_auto_iterations(DocJournal& j, Document& d, bool on);
+bool set_palette(DocJournal& j, Document& d, const std::string& name);
+// Back to this family's home framing.
+bool home(DocJournal& j, Document& d);
+
+// The verb table the selftest gate walks (an 800 x 600 window). A verb the
+// window offers and this table lacks is a gap the gate cannot see: add it here
+// in the same change that adds the button.
+struct Verb {
+    std::string name;
+    std::function<void(DocJournal&, Document&)> run;
+};
+const std::vector<Verb>& verbs();
+}  // namespace doc
+
+}  // namespace benoit::core

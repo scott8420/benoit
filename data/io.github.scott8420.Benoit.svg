@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- Benoit app icon (placeholder until Scott draws the real one in Curvz):
+       the Mandelbrot silhouette glowing on a deep field. -->
+  <defs>
+    <radialGradient id="bg" cx="0.55" cy="0.45" r="0.75">
+      <stop offset="0" stop-color="#3b1f6b"/>
+      <stop offset="1" stop-color="#0b0a24"/>
+    </radialGradient>
+    <radialGradient id="set" cx="0.6" cy="0.5" r="0.6">
+      <stop offset="0" stop-color="#fff2b0"/>
+      <stop offset="0.55" stop-color="#ffb347"/>
+      <stop offset="1" stop-color="#e2532d"/>
+    </radialGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="3.5" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="26" fill="url(#bg)"/>
+  <g fill="url(#set)" filter="url(#glow)">
+    <path d="M99.18,64.00 L99.24,63.99 L99.45,63.95 L99.77,63.84 L100.20,63.63 L100.71,63.29 L101.27,62.79 L101.85,62.13 L102.41,61.29 L102.91,60.26 L103.32,59.06 L103.59,57.70 L103.69,56.19 L103.58,54.56 L103.24,52.85 L102.64,51.09 L101.76,49.32 L100.61,47.60 L99.18,45.96 L97.47,44.46 L95.50,43.15 L93.30,42.07 L90.90,41.25 L88.33,40.74 L85.65,40.57 L82.89,40.75 L80.13,41.30 L77.40,42.22 L74.77,43.52 L72.30,45.18 L70.02,47.17 L68.01,49.47 L66.30,52.03 L64.92,54.82 L63.92,57.78 L63.30,60.86 L63.10,64.00 L63.30,67.14 L63.92,70.22 L64.92,73.18 L66.30,75.97 L68.01,78.53 L70.02,80.83 L72.30,82.82 L74.77,84.48 L77.40,85.78 L80.13,86.70 L82.89,87.25 L85.65,87.43 L88.33,87.26 L90.90,86.75 L93.30,85.93 L95.50,84.85 L97.47,83.54 L99.18,82.04 L100.61,80.40 L101.76,78.68 L102.64,76.91 L103.24,75.15 L103.58,73.44 L103.69,71.81 L103.59,70.30 L103.32,68.94 L102.91,67.74 L102.41,66.71 L101.85,65.87 L101.27,65.21 L100.71,64.71 L100.20,64.37 L99.77,64.16 L99.45,64.05 L99.24,64.01 Z"/>
+    <circle cx="54.08" cy="64.00" r="9.02"/><circle cx="85.73" cy="37.13" r="3.43"/><circle cx="85.73" cy="90.87" r="3.43"/><circle cx="42.87" cy="64.00" r="2.09"/><circle cx="100.33" cy="44.87" r="1.59"/><circle cx="100.33" cy="83.13" r="1.59"/><circle cx="26.84" cy="64.00" r="0.69"/>
+  </g>
+</svg>

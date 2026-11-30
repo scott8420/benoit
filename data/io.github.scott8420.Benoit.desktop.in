@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Benoit
+GenericName=Fractal Workshop
+Comment=Explore Mandelbrot and Julia sets, and fractalize your photos
+Exec=@BINDIR@/benoit
+Icon=io.github.scott8420.Benoit
+Terminal=false
+Categories=Graphics;Science;Math;
+Keywords=fractal;mandelbrot;julia;ifs;
+StartupNotify=true
+StartupWMClass=io.github.scott8420.Benoit
+DBusActivatable=true

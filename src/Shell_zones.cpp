@@ -1,0 +1,229 @@
+#include "Shell.hpp"
+#include "Log.hpp"
+#include "core/Palette.hpp"
+
+#include <gtkmm/headerbar.h>
+#include <gtkmm/label.h>
+#include <gtkmm/stringlist.h>
+#include <gtkmm/gestureclick.h>
+
+// Shell_zones.cpp -- ZONES. Construction of the named regions: the header bar
+// and its controls, the canvas with its overlays, the drawers, the menu model.
+
+namespace benoit {
+
+void Shell::build_shell() {  // zone: window + header + canvas
+    set_title("Benoit");
+    set_default_size(1000, 680);
+    build_header();
+
+    // The GPU view is the base; the CPU canvas floats over it and takes the
+    // input; the readout floats bottom-left.
+    m_overlay.set_child(m_gpu);
+    m_overlay.add_overlay(m_explorer);
+    m_overlay.set_hexpand(true);
+    m_overlay.set_vexpand(true);
+    m_status.add_css_class("explorer-status");
+    m_status.set_halign(Gtk::Align::START);
+    m_status.set_valign(Gtk::Align::END);
+    m_status.set_margin(10);
+    m_status.set_can_target(false);   // the pointer goes through to the canvas
+    m_overlay.add_overlay(m_status);
+
+    build_drawers();
+    set_child(m_overlay);
+}
+
+void Shell::build_header() {  // zone: family / palette / iterations / home / undo
+    auto header = Gtk::make_managed<Gtk::HeaderBar>();
+
+    m_logo_button.set_icon_name("benoit-logo-symbolic");
+    m_logo_button.set_has_frame(false);
+    m_logo_button.set_tooltip_text("About Benoit");
+    m_logo_button.set_action_name("win.about");
+    header->pack_start(m_logo_button);
+
+    // Family: the list comes from core::families(), so a family added there
+    // shows up here with no second list to keep in step.
+    {
+        std::vector<Glib::ustring> names;
+        for (auto f : core::families()) names.emplace_back(std::string(core::family_name(f)));
+        m_family.set_model(Gtk::StringList::create(names));
+        m_family.set_tooltip_text("Fractal family");
+        m_family.property_selected().signal_changed().connect(sigc::mem_fun(*this, &Shell::on_family));
+        header->pack_start(m_family);
+    }
+    {
+        std::vector<Glib::ustring> names;
+        for (const auto& p : core::palettes()) names.emplace_back(p.name);
+        m_palette.set_model(Gtk::StringList::create(names));
+        m_palette.set_tooltip_text("Palette");
+        m_palette.property_selected().signal_changed().connect(sigc::mem_fun(*this, &Shell::on_palette));
+        header->pack_start(m_palette);
+    }
+    {
+        m_iterations.set_range(core::kMinIter, core::kMaxIter);
+        m_iterations.set_increments(64, 512);
+        m_iterations.set_digits(0);
+        m_iterations.set_numeric(true);
+        m_iterations.set_width_chars(5);
+        m_iterations.set_tooltip_text("Iterations -- more shows finer detail deep in, and takes longer");
+        m_iterations.signal_value_changed().connect(sigc::mem_fun(*this, &Shell::on_iterations));
+        // s003: Auto -- iterations rise with the zoom. Typing a count (or the
+        // +/-) fixes it and turns Auto off; pressing Auto hands it back.
+        m_auto_iter.set_label("Auto");
+        m_auto_iter.set_tooltip_text("Iterations rise as you zoom in. Set a number to fix it.");
+        m_auto_iter.signal_toggled().connect(sigc::mem_fun(*this, &Shell::on_auto_iterations));
+        auto iter_box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL);
+        iter_box->add_css_class("linked");
+        iter_box->append(m_iterations);
+        iter_box->append(m_auto_iter);
+        header->pack_start(*iter_box);
+    }
+
+    m_menu_button.set_icon_name("open-menu-symbolic");
+    m_menu_button.set_menu_model(build_menu());
+    header->pack_end(m_menu_button);
+
+    // Undo / Redo / Home -- buttons as well as keys: a first-time user sees
+    // that every move can be taken back.
+    m_redo_button.set_icon_name("edit-redo-symbolic");
+    m_redo_button.set_action_name("win.redo");
+    header->pack_end(m_redo_button);
+    m_undo_button.set_icon_name("edit-undo-symbolic");
+    m_undo_button.set_action_name("win.undo");
+    header->pack_end(m_undo_button);
+    m_home_button.set_icon_name("go-home-symbolic");
+    m_home_button.set_tooltip_text("Home -- this family's opening view  (Ctrl+0)");
+    m_home_button.set_action_name("win.home");
+    header->pack_end(m_home_button);
+
+    set_titlebar(*header);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// The edge drawers, floated over the canvas. Left teaches (how to explore),
+// right reports (the exact view, the last render). Only one opens at a time;
+// core::Drawers owns that rule and apply_drawers paints it.
+// ─────────────────────────────────────────────────────────────────────────────
+void Shell::build_drawers() {  // zone: overlay + two edge drawers, tabs, scrim
+    m_left_panel.add_css_class("background");
+    m_left_panel.add_css_class("drawer-panel");
+    m_left_panel.add_css_class("left");
+    m_left_panel.set_size_request(280, -1);
+    {
+        auto title = Gtk::make_managed<Gtk::Label>("Exploring");
+        title->set_xalign(0.0f);
+        title->add_css_class("title-4");
+        auto body = Gtk::make_managed<Gtk::Label>();
+        body->set_wrap(true);
+        body->set_xalign(0.0f);
+        body->set_yalign(0.0f);
+        body->set_vexpand(true);
+        body->set_markup(
+            "<b>Drag</b> to pan. <b>Scroll</b> to zoom where the pointer is. "
+            "<b>Shift+drag</b> a box to zoom into it; <b>Ctrl+drag</b> a box to "
+            "zoom out so the whole view shrinks into it.\n\n"
+            "<b>Right-click</b> the Mandelbrot to open the <i>Julia set</i> for that "
+            "point -- every point of the Mandelbrot has one, and points near its edge "
+            "make the richest.\n\n"
+            "Iterations rise by themselves as you zoom (<b>Auto</b>); type a "
+            "number to fix them.\n\n"
+            "Every move is a step: <b>Ctrl+Z</b> walks back, <b>Ctrl+Shift+Z</b> "
+            "forward. <b>Ctrl+0</b> goes home.\n\n"
+            "Keys on the canvas: arrows pan, <b>+</b> / <b>−</b> zoom, "
+            "<b>Home</b>.");
+        m_left_panel.append(*title);
+        m_left_panel.append(*body);
+    }
+    m_left_drawer.set_child(m_left_panel);
+    m_left_drawer.set_transition_type(Gtk::RevealerTransitionType::SLIDE_RIGHT);
+    m_left_drawer.set_transition_duration(240);
+    m_left_drawer.set_halign(Gtk::Align::START);
+    m_left_drawer.set_valign(Gtk::Align::FILL);
+    m_left_drawer.set_reveal_child(false);
+
+    m_right_panel.add_css_class("background");
+    m_right_panel.add_css_class("drawer-panel");
+    m_right_panel.add_css_class("right");
+    m_right_panel.set_size_request(300, -1);
+    {
+        auto title = Gtk::make_managed<Gtk::Label>("This view");
+        title->set_xalign(0.0f);
+        title->add_css_class("title-4");
+        m_right_report.set_wrap(true);
+        m_right_report.set_xalign(0.0f);
+        m_right_report.set_yalign(0.0f);
+        m_right_report.set_vexpand(true);
+        m_right_report.set_selectable(true);   // copy a coordinate out
+        m_right_panel.append(*title);
+        m_right_panel.append(m_right_report);
+    }
+    m_right_drawer.set_child(m_right_panel);
+    m_right_drawer.set_transition_type(Gtk::RevealerTransitionType::SLIDE_LEFT);
+    m_right_drawer.set_transition_duration(240);
+    m_right_drawer.set_halign(Gtk::Align::END);
+    m_right_drawer.set_valign(Gtk::Align::FILL);
+    m_right_drawer.set_reveal_child(false);
+
+    m_scrim.add_css_class("drawer-scrim");
+    m_scrim.set_hexpand(true);
+    m_scrim.set_vexpand(true);
+    m_scrim.set_visible(false);
+    {
+        auto click = Gtk::GestureClick::create();
+        click->signal_released().connect([this](int, double, double) { on_close_drawers(); });
+        m_scrim.add_controller(click);
+    }
+
+    m_left_tab.set_label("›");    // ›
+    m_left_tab.add_css_class("drawer-tab");
+    m_left_tab.set_halign(Gtk::Align::START);
+    m_left_tab.set_valign(Gtk::Align::CENTER);
+    m_left_tab.set_tooltip_text("How to explore (F9)");
+    m_left_tab.set_action_name("win.toggle-left-drawer");
+
+    m_right_tab.set_label("‹");   // ‹
+    m_right_tab.add_css_class("drawer-tab-right");
+    m_right_tab.set_halign(Gtk::Align::END);
+    m_right_tab.set_valign(Gtk::Align::CENTER);
+    m_right_tab.set_tooltip_text("This view (Shift+F9)");
+    m_right_tab.set_action_name("win.toggle-right-drawer");
+
+    m_overlay.add_overlay(m_scrim);
+    m_overlay.add_overlay(m_left_tab);
+    m_overlay.add_overlay(m_right_tab);
+    m_overlay.add_overlay(m_left_drawer);
+    m_overlay.add_overlay(m_right_drawer);
+}
+
+Glib::RefPtr<Gio::Menu> Shell::build_menu() {  // zone: hamburger model
+    auto menu = Gio::Menu::create();
+
+    // Undo / Redo, re-labelled live ("Undo Zoom in") and greyed when there is
+    // nothing to do -- update_undo_ui() owns this section.
+    m_edit_menu = Gio::Menu::create();
+    m_edit_menu->append("Undo", "win.undo");
+    m_edit_menu->append("Redo", "win.redo");
+    menu->append_section(m_edit_menu);
+
+    auto view = Gio::Menu::create();
+    view->append("Home", "win.home");
+    view->append("Draw with the GPU", "win.use-gpu");
+    view->append("How to explore", "win.toggle-left-drawer");
+    view->append("This view", "win.toggle-right-drawer");
+    menu->append_section(view);
+
+    auto diag = Gio::Menu::create();
+    diag->append("Dump registry", "win.dump-registry");
+    menu->append_section(diag);
+
+    auto app = Gio::Menu::create();
+    app->append("Keyboard shortcuts", "win.shortcuts");
+    app->append("About Benoit", "win.about");
+    app->append("Quit", "win.quit");
+    menu->append_section(app);
+    return menu;
+}
+
+}  // namespace benoit

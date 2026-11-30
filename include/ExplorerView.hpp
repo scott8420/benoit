@@ -1,0 +1,116 @@
+#pragma once
+// ExplorerView -- the canvas: draws the document's view, and turns pointer and
+// keys into the document's verbs. s002's CPU path; s003 puts a GtkGLArea
+// shader in front of it and keeps this as the fallback past single precision.
+//
+// ── what it owns, what it doesn't ──────────────────────────────────────────
+// It does NOT own the model. The Shell owns the Document and its journal and
+// hands both in; every write here is a core::doc verb (the one door). The
+// canvas owns only how the picture gets made:
+//
+//   * ONE render worker thread. request() hands it the latest view and size;
+//     a newer request cancels the one in flight (core::RenderOptions::cancel),
+//     so a fast scroll never queues a backlog.
+//   * Two passes per request: a coarse preview (step 4, 1/16 the work), then
+//     the full image. Each lands on the UI thread through a Glib::Dispatcher.
+//   * Between request and result it draws the LAST image, moved and scaled to
+//     where the new view puts it -- so a drag or a zoom follows the pointer at
+//     once, before a single new pixel is computed.
+//   * HiDPI: renders at the widget's scale factor, draws at 1/scale.
+#include "core/Render.hpp"
+#include "core/View.hpp"
+
+#include <gtkmm/drawingarea.h>
+#include <glibmm/dispatcher.h>
+
+#include <atomic>
+#include <condition_variable>
+#include <functional>
+#include <mutex>
+#include <optional>
+#include <thread>
+
+namespace benoit {
+
+class ExplorerView : public Gtk::DrawingArea {
+public:
+    ExplorerView(core::Document& doc, core::DocJournal& journal);
+    ~ExplorerView() override;
+
+    // The document changed: draw what we have moved to the new view, and ask
+    // the worker for the real thing.
+    void refresh();
+
+    // s003: who draws the picture. On (the default) this canvas renders on the
+    // CPU as in s002. Off: the GPU view underneath draws it, and this canvas
+    // is transparent -- it still hears every input and draws the zoom box.
+    // Turning it back on throws the old image away (it is stale) and renders.
+    void set_cpu_active(bool on);
+    bool cpu_active() const { return m_cpu; }
+
+    // The canvas' size in logical pixels, for verbs that take a pixel (the
+    // Shell's Home button needs none, but zoom keys do).
+    int view_w() const { return std::max(get_width(), 1); }
+    int view_h() const { return std::max(get_height(), 1); }
+
+    // Hooks for the Shell: where the pointer is in the plane (nullopt when it
+    // leaves), and how long the last full render took.
+    void set_on_hover(std::function<void(std::optional<core::Pt>)> f) { m_on_hover = std::move(f); }
+    void set_on_rendered(std::function<void(double ms, int w, int h)> f) { m_on_rendered = std::move(f); }
+
+private:
+    struct Job {
+        core::View view;
+        int        w = 0, h = 0;   // device pixels
+        unsigned   gen = 0;
+    };
+    struct Done {
+        core::Image image;
+        core::View  view;
+        unsigned    gen = 0;
+        bool        full = false;
+        double      ms = 0;
+    };
+
+    void draw(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h);
+    void request();
+    void worker_loop(std::stop_token st);
+    void on_done();
+    void build_input();
+    bool on_key(guint keyval, Gdk::ModifierType state);
+
+    core::Document&   m_doc;
+    core::DocJournal& m_journal;
+
+    // What is on screen: the last image that came back, and the view it shows.
+    std::optional<core::Image> m_image;
+    core::View                 m_image_view;
+    unsigned                   m_shown_gen = 0;
+    bool                       m_cpu = true;
+
+    // Pointer state.
+    double m_px = -1, m_py = -1;        // last pointer position (logical px)
+    // What the primary-button drag is doing, decided at press by the
+    // modifiers: plain = pan (s002), Shift = box in, Ctrl = box out (s003).
+    // Not Alt: GNOME may take Alt/Super+drag to move the window.
+    enum class Drag { None, Pan, BoxIn, BoxOut };
+    Drag   m_drag = Drag::None;
+    double m_bx0 = 0, m_by0 = 0, m_bx1 = 0, m_by1 = 0;   // the box, logical px
+    void   draw_box(const Cairo::RefPtr<Cairo::Context>& cr);
+    bool   cancel_drag();                // Esc mid-drag; true if there was one
+
+    // The worker.
+    std::mutex              m_mx;
+    std::condition_variable_any m_cv;
+    std::optional<Job>      m_job;       // the latest request, not yet taken
+    std::optional<Done>     m_done;      // the latest result, not yet shown
+    std::atomic<bool>       m_cancel{false};
+    unsigned                m_gen = 0;   // UI thread only
+    Glib::Dispatcher        m_dispatch;
+    std::jthread            m_thread;    // LAST: joins before the rest goes
+
+    std::function<void(std::optional<core::Pt>)> m_on_hover;
+    std::function<void(double, int, int)>         m_on_rendered;
+};
+
+}  // namespace benoit
