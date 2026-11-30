@@ -7,10 +7,17 @@ fractal-decode rebuild, masking where the fractal takes over.
 
 Named for Benoit Mandelbrot. gtkmm 4 / C++23, started from the Cairn seed.
 
-**Status:** s003 -- the explorer: Mandelbrot, Julia and Burning Ship, drawn
-live on the GPU and on the CPU past single precision. Drag to pan, scroll to
-zoom, Shift+drag a box to zoom in, Ctrl+drag to zoom out, right-click the
-Mandelbrot for its Julia set; iterations rise as you zoom; every move undoable.
+**Status:** s006 -- the explorer: Mandelbrot, Julia, Burning Ship, Tricorn,
+Multibrot³ and Newton, drawn live on the GPU (the CPU past single
+precision). Drag to pan, scroll to zoom, Shift/Ctrl+drag a box to zoom in/out,
+hover the Mandelbrot to preview its Julia sets, right-click to open one, edit
+the palette; every move undoable. s005: open or drop a photo and weave it
+into the spirals with an orbit trap; save your work as a `.benoit` folder
+(the view and a copy of the photo). s006: the IFS family (Barnsley's fern,
+a tree, Sierpinski) drawn with the chaos game and coloured from the photo; a
+collage editor to lay the copies over the photo by hand, or auto-fit them to
+its subject; and "The maths" in the F9 drawer. Fractal decode comes next
+(s007).
 
 ## Build
 

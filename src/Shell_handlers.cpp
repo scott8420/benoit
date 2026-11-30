@@ -4,7 +4,15 @@
 #include "ShortcutsDialog.hpp"
 #include "Log.hpp"
 #include "Registry.hpp"
+#include "core/Bundle.hpp"
 #include "core/Palette.hpp"
+#include "core/Recents.hpp"
+
+#include <gtkmm/alertdialog.h>
+#include <gtkmm/filedialog.h>
+#include <gtkmm/filefilter.h>
+#include <giomm/liststore.h>
+#include <glibmm/miscutils.h>
 
 #include <memory>
 
@@ -63,7 +71,7 @@ void Shell::on_palette() {  // handler: the palette drop-down
     if (m_painting) return;
     const auto i = m_palette.get_selected();
     const auto& all = core::palettes();
-    if (i >= all.size()) return;
+    if (i >= all.size()) { sync_controls(); return; }   // "Custom" is shown, not chosen
     core::doc::set_palette(m_journal, m_doc, all[i].name);
     m_explorer.grab_focus();
 }
@@ -106,6 +114,198 @@ void Shell::on_toggle_right_drawer() {
 
 void Shell::on_close_drawers() {
     if (m_drawers.close()) apply_drawers();
+}
+
+// s006: the collage editor on / off -- a mode of the window, not a step.
+// Turning it on in another family switches to IFS (that IS a step).
+void Shell::on_toggle_edit_maps() {  // handler: E / Maps popover
+    const bool on = !m_explorer.editing();
+    if (on && m_doc.view().family != core::Family::Ifs) core::doc::set_family(m_journal, m_doc, core::Family::Ifs);
+    m_explorer.set_editing(on);
+    if (m_act_edit_maps) m_act_edit_maps->change_state(on);
+    m_ifs_panel.set_editing(on);
+    sync_controls();
+    m_explorer.grab_focus();
+}
+
+// s005: the file dialog for a photo. The choice itself is use_photo().
+void Shell::on_open_photo() {  // handler: Ctrl+Shift+O / Photo popover
+    auto dialog = Gtk::FileDialog::create();
+    dialog->set_title("Open a photo");
+    dialog->set_modal(true);
+    auto images = Gtk::FileFilter::create();
+    images->set_name("Pictures");
+    images->add_pixbuf_formats();
+    auto filters = Gio::ListStore<Gtk::FileFilter>::create();
+    filters->append(images);
+    dialog->set_filters(filters);
+    dialog->set_default_filter(images);
+    const std::string current = m_doc.view().trap.photo;
+    if (!current.empty()) dialog->set_initial_file(Gio::File::create_for_path(current));
+    dialog->open(*this, [this, dialog](const Glib::RefPtr<Gio::AsyncResult>& res) {
+        try {
+            auto file = dialog->open_finish(res);
+            if (file && !file->get_path().empty()) use_photo(file->get_path());
+        } catch (const Glib::Error& e) {
+            // Cancelled (or the portal said no): nothing changes.
+            if (auto lg = log::get(log::Area::Shell)) lg->info("open photo: {}", e.what());
+        }
+    });
+}
+
+// A picture chosen or dropped: load it first, and only a picture that loads
+// becomes a step -- a file that is not one says so and changes nothing.
+void Shell::use_photo(const std::string& path) {  // handler
+    m_photos.forget(path);   // read it fresh: the file may have changed since
+    const auto img = m_photos.get(path);
+    if (!img) {
+        const auto slash = path.find_last_of('/');
+        m_said = "Could not open " + (slash == std::string::npos ? path : path.substr(slash + 1)) +
+                 ": " + m_photos.error(path);
+        update_status();
+        return;
+    }
+    core::doc::set_photo(m_journal, m_doc, path, static_cast<double>(img->h) / img->w);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// s005: saved work. A bundle is a folder (core/Bundle.hpp); opening one is a
+// LOAD, not a step -- the journal starts fresh, as it does for a new view.
+// ─────────────────────────────────────────────────────────────────────────────
+void Shell::on_new() {  // handler: Ctrl+N
+    confirm_discard([this] {
+        {
+            core::Document::Loading load(m_doc);
+            m_doc.put(core::Document::kView, core::View{});
+        }
+        m_journal.clear();
+        m_bundle.clear();
+        m_saved = m_doc.view();
+        m_said.clear();
+        on_doc_changed();
+        m_explorer.grab_focus();
+    });
+}
+
+void Shell::on_open() {  // handler: Ctrl+O -- pick a bundle folder
+    confirm_discard([this] {
+        auto dialog = Gtk::FileDialog::create();
+        dialog->set_title("Open a Benoit bundle (a .benoit folder)");
+        dialog->set_modal(true);
+        if (!m_bundle.empty())
+            dialog->set_initial_folder(Gio::File::create_for_path(m_bundle)->get_parent());
+        dialog->select_folder(*this, [this, dialog](const Glib::RefPtr<Gio::AsyncResult>& res) {
+            try {
+                auto f = dialog->select_folder_finish(res);
+                if (f && !f->get_path().empty()) open_bundle(f->get_path());
+            } catch (const Glib::Error& e) {
+                if (auto lg = log::get(log::Area::Shell)) lg->info("open: {}", e.what());
+            }
+        });
+    });
+}
+
+void Shell::on_open_recent(const Glib::ustring& path) {  // handler: Open Recent > item
+    const std::string p = path;
+    confirm_discard([this, p] { open_bundle(p); });
+}
+
+void Shell::open_bundle(const std::string& dir) {  // handler
+    const auto r = core::load_bundle(dir);
+    if (!r.ok) {
+        say("Could not open " + core::bundle_name(dir) + ": " + r.error);
+        if (!core::is_bundle(dir)) {   // gone or never was: off the list
+            core::recents_remove(m_recents, dir);
+            core::save_recents(Glib::get_user_config_dir() + "/benoit/recent.json", m_recents);
+            rebuild_recent_menu();
+        }
+        return;
+    }
+    if (!r.view.trap.photo.empty()) m_photos.forget(r.view.trap.photo);   // read the bundle's copy fresh
+    {
+        core::Document::Loading load(m_doc);
+        m_doc.put(core::Document::kView, r.view);
+    }
+    m_journal.clear();
+    m_bundle = dir;
+    m_saved = m_doc.view();
+    m_said.clear();
+    remember_recent(dir);
+    on_doc_changed();
+    if (!r.note.empty()) say("Opened, but " + r.note);
+    if (auto lg = log::get(log::Area::Shell)) lg->info("opened {}", dir);
+    m_explorer.grab_focus();
+}
+
+bool Shell::save_bundle_to(const std::string& dir) {  // handler
+    const auto r = core::save_bundle(dir, m_doc.view());
+    if (!r.ok) {
+        say("Could not save " + core::bundle_name(dir) + ": " + r.error);
+        return false;
+    }
+    // The document keeps its own photo path (no hidden write); the bundle on
+    // disk holds the copy. Saved = this view, as it stands.
+    m_bundle = dir;
+    m_saved = m_doc.view();
+    remember_recent(dir);
+    update_title();
+    say(r.note.empty() ? "Saved " + core::bundle_name(dir) : "Saved, but " + r.note);
+    if (auto lg = log::get(log::Area::Shell)) lg->info("saved {}", dir);
+    return true;
+}
+
+void Shell::on_save(std::function<void()> then) {  // handler: Ctrl+S
+    if (m_bundle.empty()) { on_save_as(std::move(then)); return; }
+    if (save_bundle_to(m_bundle) && then) then();
+}
+
+void Shell::on_save_as(std::function<void()> then) {  // handler: Ctrl+Shift+S
+    auto dialog = Gtk::FileDialog::create();
+    dialog->set_title("Save as a Benoit bundle");
+    dialog->set_modal(true);
+    dialog->set_accept_label("Save");
+    const std::string name = m_bundle.empty() ? std::string(core::family_name(m_doc.view().family))
+                                              : core::bundle_name(m_bundle);
+    dialog->set_initial_name(name + core::kBundleExt);
+    if (!m_bundle.empty())
+        dialog->set_initial_folder(Gio::File::create_for_path(m_bundle)->get_parent());
+    dialog->save(*this, [this, dialog, then](const Glib::RefPtr<Gio::AsyncResult>& res) {
+        try {
+            auto f = dialog->save_finish(res);
+            if (!f || f->get_path().empty()) return;
+            if (save_bundle_to(core::bundle_path(f->get_path())) && then) then();
+        } catch (const Glib::Error& e) {
+            if (auto lg = log::get(log::Area::Shell)) lg->info("save as: {}", e.what());
+        }
+    });
+}
+
+// Unsaved changes: ask before they are thrown away. Clean -> straight on.
+void Shell::confirm_discard(std::function<void()> then) {  // handler
+    if (!is_dirty()) { then(); return; }
+    auto dialog = Gtk::AlertDialog::create(
+        m_bundle.empty() ? "Save this view first?"
+                         : "Save the changes to “" + core::bundle_name(m_bundle) + "” first?");
+    dialog->set_detail("If you don't, the changes are lost.");
+    dialog->set_buttons({"Cancel", "Don't Save", "Save"});
+    dialog->set_cancel_button(0);
+    dialog->set_default_button(2);
+    dialog->set_modal(true);
+    dialog->choose(*this, [this, dialog, then](const Glib::RefPtr<Gio::AsyncResult>& res) {
+        int choice = 0;
+        try { choice = dialog->choose_finish(res); } catch (const Glib::Error&) { choice = 0; }
+        if (choice == 1) then();
+        else if (choice == 2) on_save(then);
+    });
+}
+
+bool Shell::on_close_request_shell() {  // handler: the window's close button, Ctrl+Q
+    if (m_close_ok || !is_dirty()) return false;   // close
+    confirm_discard([this] {
+        m_close_ok = true;
+        close();
+    });
+    return true;   // not yet
 }
 
 }  // namespace benoit

@@ -1,0 +1,192 @@
+#include "Explain.hpp"
+
+// The text. Kept here, apart from the window code, so it reads as prose.
+// Pango markup: <b>, <i>, <sup>, <sub>, <span font_family='serif' size='large'>; Unicode for the maths.
+
+namespace benoit {
+
+namespace {
+
+const char* kMandelbrot =
+    "<b>The Mandelbrot set</b>\n"
+    "<span font_family='serif' size='large'>z → z² + c</span>\n\n"
+    "Every point on the screen is a <i>complex number</i> c = x + iy: x across, "
+    "y up. Start with z = 0 and apply the rule over and over:\n"
+    "<span font_family='serif' size='large'>z₁ = c,  z₂ = c² + c,  z₃ = (c² + c)² + c, …</span>\n"
+    "That list is the point's <i>orbit</i>. One of two things happens. The orbit "
+    "stays close forever: the point is <i>in</i> the set, and it is drawn black "
+    "(the palette's inside colour). Or the orbit runs away to infinity: once |z| "
+    "passes 2 it never comes back.\n\n"
+    "Squaring a complex number squares its size and doubles its angle. That is the "
+    "whole engine: a stretch and a twist, then a shift by c, repeated.\n\n"
+    "<b>The colours</b> count how fast a point escapes. Benoit uses the smooth "
+    "count\n<span font_family='serif' size='large'>μ = n + 1 − log₂(log |zₙ|)</span>\nwhich turns the whole number of "
+    "steps n into a continuous one, so the bands blend instead of stepping. The "
+    "palette runs through its colours as μ climbs; <i>Bands</i> in the palette "
+    "editor sets how fast.\n\n"
+    "<b>The shapes.</b> The big black heart is the <i>main cardioid</i>: orbits "
+    "there settle onto a single point. The round bulb to its left: orbits that "
+    "settle into a 2-cycle, bouncing between two values. The biggest bulbs on top "
+    "and bottom are 3-cycles, and every smaller bulb is a longer cycle still.\n\n"
+    "<b>Mandelbrot and Julia.</b> Each point c of this picture has a Julia set of "
+    "its own: hover to preview it (bottom right), right-click to open it.\n\n";
+
+const char* kJulia =
+    "<b>Julia sets</b>\n"
+    "<span font_family='serif' size='large'>z → z² + c,  with c fixed</span>\n\n"
+    "The Mandelbrot's rule, turned round. Now c is one fixed number (it is in the "
+    "readout), and each point on the screen is where z <i>starts</i>. Points whose "
+    "orbit stays bounded form the filled Julia set, drawn black; the colours "
+    "outside count how fast the rest escape, exactly as in the Mandelbrot.\n\n"
+    "<b>The Mandelbrot set is the map of all Julia sets.</b> If c is inside the "
+    "Mandelbrot set, its Julia set is one connected piece. If c is outside, the "
+    "Julia set shatters into dust: infinitely many separate specks. Near the "
+    "Mandelbrot's edge they are richest, and they echo it: at certain points of "
+    "the edge, Tan Lei proved (1990) that the Mandelbrot set and that point's "
+    "Julia set look alike close up.\n\n"
+    "Named for Gaston Julia, who studied them in 1918 with pen and paper; nobody "
+    "saw one drawn until computers, sixty years later.\n\n";
+
+const char* kBurningShip =
+    "<b>The Burning Ship</b>\n"
+    "<span font_family='serif' size='large'>z → (|Re z| + i |Im z|)² + c</span>\n\n"
+    "The Mandelbrot's rule with one change: before squaring, fold z into the "
+    "upper-right quarter of the plane by taking the absolute value of both its "
+    "parts. The fold breaks the smooth twist, and the picture turns jagged: masts, "
+    "rigging and flames. Found by Michael Michelitsch and Otto Rössler in 1992. "
+    "Benoit flips it so the ship sails upright.\n\n"
+    "The colours, the black inside and the smooth count are as in the "
+    "Mandelbrot.\n\n";
+
+const char* kTricorn =
+    "<b>The Tricorn</b>  (the Mandelbar)\n"
+    "<span font_family='serif' size='large'>z → z̄² + c</span>\n\n"
+    "z̄ is the <i>conjugate</i> of z: z mirrored across the horizontal axis (the "
+    "sign of its imaginary part flipped). Mirroring before each squaring makes the "
+    "twist go back and forth, and the set grows three corners instead of the "
+    "Mandelbrot's heart: three-fold symmetry, like a three-cornered hat.\n\n"
+    "The colours are as in the Mandelbrot.\n\n";
+
+const char* kMultibrot =
+    "<b>The Multibrot³</b>\n"
+    "<span font_family='serif' size='large'>z → z³ + c</span>\n\n"
+    "Cube instead of square. Cubing triples the angle where squaring doubles it, "
+    "and the family has a rule: z<sup>d</sup> + c has d − 1 fold symmetry. So the "
+    "square (d = 2) has one, a mirror; the cube has two, and the set looks the "
+    "same turned half way round. The smooth count uses log base 3 instead of 2, "
+    "because each step now cubes the size.\n\n";
+
+const char* kNewton =
+    "<b>Newton's fractal</b>\n"
+    "<span font_family='serif' size='large'>z → z − (z³ − 1) / 3z²</span>\n\n"
+    "Not an escape at all. Newton's method is the schoolbook way to solve an "
+    "equation: guess, follow the tangent line down to where it crosses zero, "
+    "guess again from there, repeat. The equation here is z³ = 1, which has three "
+    "answers, the cube roots of 1:\n"
+    "<span font_family='serif' size='large'>1,  −½ + (√3/2) i,  −½ − (√3/2) i</span>\n"
+    "Start Newton's method from any point of the screen and it lands on one of "
+    "them. <b>The colour says which root</b> (three colours a third of the way "
+    "round the palette), and <b>how dark says how long</b> it took.\n\n"
+    "The surprise is the borders. Wherever two colours meet, the third is there "
+    "too: every point of the boundary touches all three basins, so the boundary "
+    "has to be infinitely crinkled. Arthur Cayley asked in 1879 what these regions "
+    "look like, and could not say. The answer needed a computer.\n\n";
+
+const char* kIfs =
+    "<b>Iterated function systems</b>\n"
+    "<span font_family='serif' size='large'>x′ = a x + b y + e\n"
+    "y′ = c x + d y + f</span>\n\n"
+    "Each of those is an <i>affine map</i>: it turns, stretches, squashes, mirrors "
+    "and moves a shape. Think of a photocopier set to shrink. An IFS is a few such "
+    "maps used together.\n\n"
+    "<b>The chaos game.</b> Start anywhere. Pick one of the maps at random, apply "
+    "it, plot the point; repeat millions of times. The points settle onto the "
+    "<i>attractor</i>: the one shape that is exactly made of its own shrunken "
+    "copies, one copy per map. Every map must shrink, so the copies are smaller "
+    "than the whole and it all converges (John Hutchinson, 1981). A map is picked "
+    "in proportion to how much area it keeps, |ad − bc|, so every part fills "
+    "evenly; a pixel's brightness is the log of how many points landed on it.\n\n"
+    "<b>Barnsley's fern</b> is four maps, 24 numbers. One flattens everything to "
+    "a line: the stem. One makes the whole fern a slightly smaller, slightly "
+    "turned copy of itself: the fern above its lowest leaves. Two make those "
+    "lowest leaves, left and right. That is all the fern there is.\n\n"
+    "<b>The collage theorem</b> (Michael Barnsley, mid-1980s): cover a picture with "
+    "shrunken copies of itself, and the closer the cover, the closer the attractor "
+    "is to the picture. That is how Benoit fractalizes a photo: lay copies of the "
+    "frame over the subject until they cover it, and colour each point from the "
+    "photo where it lands. <i>Quarters</i> tiles the frame exactly, so its "
+    "attractor is the photo itself; move the copies and it becomes a picture of "
+    "the photo made of the photo.\n\n";
+
+const char* kTrap =
+    "<b>Weaving in a photo: the orbit trap</b>\n\n"
+    "An orbit visits a string of points z₁, z₂, z₃, … Lay the photo on the plane as "
+    "a rectangle: the <i>trap</i>. The first time a point's orbit lands inside it, "
+    "the point takes the photo's colour where it landed. Near a spiral every orbit "
+    "spirals too, so the photo is copied, shrunk and turned through every spiral, "
+    "again at every scale. Points whose orbit never lands keep the palette's "
+    "colour. (The photo button; <i>Trap here</i> puts it where you are looking.)\n\n";
+
+const char* kChaos =
+    "<b>Chaos lives at the edge</b>\n\n"
+    "Take two points a hair apart near the edge of the Mandelbrot set. One may stay "
+    "bounded forever; the other may escape after ten thousand steps. Deep inside, "
+    "neighbours do the same thing; far outside, both rush away. Only at the "
+    "boundary does a tiny difference in where you start decide everything. That is "
+    "<i>sensitive dependence on initial conditions</i>, the butterfly effect. "
+    "Edward Lorenz found it in 1961 when he typed 0.506 for 0.506127 into a weather "
+    "model and got a completely different forecast. It is why the weather can't "
+    "be forecast more than a couple of weeks ahead: no measurement is exact.\n\n"
+    "z² + c is about the simplest chaos there is. Along the horizontal axis it is "
+    "the same as the <i>logistic map</i> x → r x (1 − x), the textbook model of a "
+    "population that grows until it runs short of food. Follow the axis left from "
+    "the heart through the bulbs: cycles of 1, 2, 4, 8, … steps, each bulb about "
+    "4.669 times smaller than the last (<i>Feigenbaum's constant</i>), until chaos "
+    "at c ≈ −1.401155. The same 4.669 turns up in dripping taps, turbulence and "
+    "heart rhythms.\n\n"
+    "Zoom anywhere on the edge and you never reach the bottom. The boundary is so "
+    "crumpled that its fractal dimension is 2 (Mitsuhiro Shishikura, 1998): a curve "
+    "as thick as an area.\n\n";
+
+const char* kNature =
+    "<b>Why nature needs fractals</b>\n\n"
+    "Euclid's shapes are smooth: zoom into a circle and it flattens to a line. "
+    "Nature doesn't. “Clouds are not spheres, mountains are not cones, coastlines "
+    "are not circles, and bark is not smooth, nor does lightning travel in a "
+    "straight line.” (Benoit Mandelbrot, <i>The Fractal Geometry of Nature</i>, "
+    "1982.)\n\n"
+    "<b>How long is the coast of Britain?</b> (Mandelbrot, 1967.) Measure with a "
+    "100 km ruler, then a 10 km one: the shorter ruler follows more bays and "
+    "headlands, and the coast comes out longer. Shorter still, longer still; the "
+    "length has no answer. What does have one is <i>how fast</i> it grows: shrink "
+    "the ruler by s and the length grows by s<sup>D − 1</sup>. D is the "
+    "<i>fractal dimension</i>: 1 for a smooth curve, 2 for a filled area, about "
+    "1.25 for Britain's west coast.\n\n"
+    "<b>Copies of itself.</b> The Sierpinski triangle is 3 copies of itself at half "
+    "size, so 3 = 2<sup>D</sup> and D = log 3 / log 2 ≈ 1.585. A fern's frond is a "
+    "small fern; a branch is a small tree; a tributary is a small river. Your "
+    "lungs branch about 23 times to fold some 70 m² of surface into your chest, "
+    "and your blood vessels branch until they reach every cell. Growth that "
+    "repeats one rule at every size makes a fractal, which is why four maps can "
+    "draw a fern, and why living things are built by rules, not blueprints.\n";
+
+}  // namespace
+
+std::string maths_markup(core::Family f) {
+    std::string s;
+    switch (f) {
+    case core::Family::Mandelbrot:  s = kMandelbrot;  break;
+    case core::Family::Julia:       s = kJulia;       break;
+    case core::Family::BurningShip: s = kBurningShip; break;
+    case core::Family::Tricorn:     s = kTricorn;     break;
+    case core::Family::Multibrot3:  s = kMultibrot;   break;
+    case core::Family::Newton:      s = kNewton;      break;
+    case core::Family::Ifs:         s = kIfs;         break;
+    }
+    if (f != core::Family::Ifs && f != core::Family::Newton) s += kTrap;
+    s += kChaos;
+    s += kNature;
+    return s;
+}
+
+}  // namespace benoit

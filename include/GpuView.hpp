@@ -20,11 +20,14 @@
 // The palette goes up as a 1024-texel wrap-around texture sampled from
 // core::Palette::at(), so the shader and the CPU colour the same smooth count
 // the same way (to within one texel's interpolation).
+#include "core/Image.hpp"
 #include "core/View.hpp"
 
 #include <gtkmm/glarea.h>
 
 #include <functional>
+#include <memory>
+#include <optional>
 #include <string>
 
 namespace benoit {
@@ -50,20 +53,30 @@ public:
 
     void refresh() { queue_render(); }
 
+    // s005: the trap's photo by path (the Shell's Photos cache). Uploaded as a
+    // second texture whenever the image it returns changes.
+    using PhotoSource = std::function<std::shared_ptr<const core::Image>(const std::string&)>;
+    void set_photo_source(PhotoSource f) { m_photo_source = std::move(f); }
+
 private:
     void on_gl_realize();
     void on_gl_unrealize();
     bool on_gl_render(const Glib::RefPtr<Gdk::GLContext>& ctx);
-    void upload_palette(const std::string& name);
+    void upload_palette(const core::Palette& pal);
+    void upload_photo(const std::shared_ptr<const core::Image>& img);
 
     std::function<core::View()> m_source;
     bool        m_ok = false;
     std::string m_describe = "not started";
-    std::string m_palette_up;            // the palette now in the texture
+    std::optional<core::Palette> m_palette_up;   // the palette now in the texture
     unsigned    m_prog = 0, m_vao = 0, m_tex = 0;
     int         m_u_centre = -1, m_u_scale = -1, m_u_size = -1, m_u_julia = -1,
-                m_u_iter = -1, m_u_family = -1, m_u_inside = -1, m_u_pal = -1;
+                m_u_iter = -1, m_u_family = -1, m_u_inside = -1, m_u_pal = -1, m_u_density = -1;
     std::function<void(bool)> m_on_ready;
+    PhotoSource m_photo_source;
+    std::shared_ptr<const core::Image> m_photo_up;   // the photo now in m_photo_tex (kept: no address reuse)
+    unsigned    m_photo_tex = 0;
+    int         m_u_trap = -1, m_u_trap_c = -1, m_u_trap_size = -1, m_u_photo = -1;
 };
 
 }  // namespace benoit

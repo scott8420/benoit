@@ -29,6 +29,8 @@ public:
 
     // The view to preview, or nullopt to hide the pane.
     void show_view(const std::optional<core::View>& v);
+    // s005: the trap's photo, for both the GPU and the CPU picture.
+    void set_photo_source(GpuView::PhotoSource f) { m_photo_source = f; m_gpu.set_photo_source(std::move(f)); }
 
 private:
     void draw_cpu(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h);
@@ -39,6 +41,7 @@ private:
     GpuView           m_gpu{[this] { return m_view; }, "shell.preview.gpu"};
     Gtk::DrawingArea  m_cpu;
     widgets::Label    m_caption;
+    GpuView::PhotoSource m_photo_source;
 };
 
 }  // namespace benoit

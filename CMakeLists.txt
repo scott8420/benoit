@@ -47,10 +47,17 @@ add_library(benoit_core STATIC
     src/core/Palette.cpp
     src/core/View.cpp
     src/core/Render.cpp
+    # s005: the photo orbit trap.
+    src/core/Trap.cpp
+    # s005: saved work, the .benoit folder bundle (view.json + the photo).
+    src/core/Bundle.cpp
+    # s006: iterated function systems -- the maps and the chaos game.
+    src/core/Ifs.cpp
+    src/core/Collage.cpp
 )
 # The escape-time loop is the app's hot path: optimise those two files even in
 # the default Debug build, so exploring stays quick without a Release build.
-set_source_files_properties(src/core/Fractal.cpp src/core/Render.cpp
+set_source_files_properties(src/core/Fractal.cpp src/core/Render.cpp src/core/Trap.cpp src/core/Ifs.cpp
     PROPERTIES COMPILE_OPTIONS "-O2")
 # std::jthread in the renderer.
 find_package(Threads REQUIRED)
@@ -106,6 +113,14 @@ add_executable(benoit
     src/GpuView.cpp
     # s004: the Julia set under the cursor, live in a corner.
     src/JuliaPreview.cpp
+    # s004: the palette editor (a popover; every control is a verb).
+    src/PaletteEditor.cpp
+    # s005: the trap's photos (loaded once, shared) and the Photo popover.
+    src/Photos.cpp
+    src/PhotoPanel.cpp
+    # s006: the IFS family's popover, and the maths pages (the left drawer).
+    src/IfsPanel.cpp
+    src/Explain.cpp
     src/Shell.cpp
     src/Shell_zones.cpp
     src/Shell_bindings.cpp

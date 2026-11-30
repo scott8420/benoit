@@ -13,7 +13,9 @@
 // `step` > 1 renders a coarse preview: one sample per step x step block,
 // filled into the block. The explorer draws step 4 first (1/16 the work) so a
 // pan or zoom answers at once, then the full image replaces it.
+#include "core/Image.hpp"
 #include "core/Palette.hpp"
+#include "core/Trap.hpp"
 #include "core/View.hpp"
 
 #include <atomic>
@@ -22,16 +24,12 @@
 
 namespace benoit::core {
 
-struct Image {
-    int                        w = 0, h = 0;
-    std::vector<std::uint32_t> px;   // w * h, 0x00RRGGBB
-    std::uint32_t at(int x, int y) const { return px[static_cast<std::size_t>(y) * w + x]; }
-};
 
 struct RenderOptions {
     int                      threads = 0;        // 0 = hardware concurrency
     int                      step    = 1;        // 1 = full; >1 = coarse preview
     const std::atomic<bool>* cancel  = nullptr;  // polled once per row
+    const Image*             photo   = nullptr;  // s005: the trap's photo (v.trap.photo), if loaded
 };
 
 // The colour of one point -- the one place a family's result becomes a
@@ -39,7 +37,11 @@ struct RenderOptions {
 // shade of the smooth count. Newton: the palette at root/3 (three colours a
 // third of the loop apart), darkened by how long the point took to land.
 // The GPU shader (GpuView.cpp) mirrors this.
-Rgb colour_at(const View& v, const Palette& pal, double x, double y, int iters);
+// s005: with the orbit trap on and its photo given, an escape-time point
+// whose orbit lands in the photo takes the photo's colour there (first hit);
+// one that never lands keeps the palette's colour.
+Rgb colour_at(const View& v, const Palette& pal, double x, double y, int iters,
+              const Image* photo = nullptr);
 
 // Render `v` at w x h into `out` (resized). Returns false if cancelled -- the
 // image is then partial and should be thrown away.

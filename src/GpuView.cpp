@@ -40,6 +40,12 @@ uniform int   u_family;   // core::Family: 0 Mandelbrot, 1 Julia, 2 Burning Ship
                           // 3 Tricorn, 4 Multibrot3, 5 Newton
 uniform vec3  u_inside;
 uniform sampler2D u_pal;  // kPalTexels x 1, wraps
+uniform float u_density;  // core::Palette::density
+// s005: the orbit trap (core::escape_trapped). u_trap = 0 off, 1 on.
+uniform int   u_trap;
+uniform vec2  u_trap_c;    // centre in the plane
+uniform vec2  u_trap_size; // width, height in the plane (height = width * photo h / w)
+uniform sampler2D u_photo; // the photo, row 0 at the top, clamped
 
 const float kBailout2 = 65536.0;
 
@@ -86,7 +92,7 @@ void main() {
     vec2 z = vec2(0.0), c = p;
     if (u_family == 1)      { z = p; c = u_julia; }
     else if (u_family == 2) { c = vec2(p.x, -p.y); }
-    else if (u_family == 0 && in_main_bulbs(p)) { frag = vec4(u_inside, 1.0); return; }
+    else if (u_family == 0 && u_trap == 0 && in_main_bulbs(p)) { frag = vec4(u_inside, 1.0); return; }
     bool fold  = (u_family == 2);
     bool conj  = (u_family == 3);
     bool cubic = (u_family == 4);
@@ -96,10 +102,18 @@ void main() {
         if (conj) z.y = -z.y;
         if (cubic) z = vec2(z.x * (z.x * z.x - 3.0 * z.y * z.y), z.y * (3.0 * z.x * z.x - z.y * z.y)) + c;
         else       z = vec2(z.x * z.x - z.y * z.y, 2.0 * z.x * z.y) + c;
+        if (u_trap != 0) {
+            float u = (z.x - u_trap_c.x) / u_trap_size.x + 0.5;
+            float v = 0.5 - (z.y - u_trap_c.y) / u_trap_size.y;
+            if (u >= 0.0 && u < 1.0 && v >= 0.0 && v < 1.0) {
+                frag = vec4(texture(u_photo, vec2(u, v)).rgb, 1.0);
+                return;
+            }
+        }
         float r2 = dot(z, z);
         if (r2 > kBailout2) {
             float mu = max(float(n) + 1.0 - log(0.5 * log(r2)) / lnd, 0.0);
-            float t = fract(sqrt(mu) * 0.125);
+            float t = fract(sqrt(mu) * u_density * 0.125);
             frag = vec4(texture(u_pal, vec2(t, 0.5)).rgb, 1.0);
             return;
         }
@@ -193,6 +207,11 @@ void GpuView::on_gl_realize() {
     m_u_family = glGetUniformLocation(m_prog, "u_family");
     m_u_inside = glGetUniformLocation(m_prog, "u_inside");
     m_u_pal    = glGetUniformLocation(m_prog, "u_pal");
+    m_u_density = glGetUniformLocation(m_prog, "u_density");
+    m_u_trap      = glGetUniformLocation(m_prog, "u_trap");
+    m_u_trap_c    = glGetUniformLocation(m_prog, "u_trap_c");
+    m_u_trap_size = glGetUniformLocation(m_prog, "u_trap_size");
+    m_u_photo     = glGetUniformLocation(m_prog, "u_photo");
     glGenVertexArrays(1, &m_vao);
     glGenTextures(1, &m_tex);
     glBindTexture(GL_TEXTURE_2D, m_tex);
@@ -200,7 +219,14 @@ void GpuView::on_gl_realize() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    m_palette_up.clear();
+    m_palette_up.reset();
+    glGenTextures(1, &m_photo_tex);
+    glBindTexture(GL_TEXTURE_2D, m_photo_tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    m_photo_up.reset();
 
     const char* ver = reinterpret_cast<const char*>(glGetString(GL_VERSION));
     const char* ren = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
@@ -213,14 +239,16 @@ void GpuView::on_gl_unrealize() {
     make_current();
     if (has_error()) return;
     if (m_tex)  glDeleteTextures(1, &m_tex);
+    if (m_photo_tex) glDeleteTextures(1, &m_photo_tex);
+    m_photo_tex = 0;
+    m_photo_up.reset();
     if (m_vao)  glDeleteVertexArrays(1, &m_vao);
     if (m_prog) glDeleteProgram(m_prog);
     m_tex = m_vao = m_prog = 0;
     m_ok = false;
 }
 
-void GpuView::upload_palette(const std::string& name) {
-    const core::Palette& pal = core::palette_named(name);
+void GpuView::upload_palette(const core::Palette& pal) {
     std::vector<unsigned char> rgb(kPalTexels * 3);
     for (int i = 0; i < kPalTexels; ++i) {
         // Texel centres, so linear filtering between texels reproduces at(t).
@@ -232,7 +260,25 @@ void GpuView::upload_palette(const std::string& name) {
     glBindTexture(GL_TEXTURE_2D, m_tex);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, kPalTexels, 1, 0, GL_RGB, GL_UNSIGNED_BYTE, rgb.data());
-    m_palette_up = pal.name;
+    m_palette_up = pal;
+}
+
+void GpuView::upload_photo(const std::shared_ptr<const core::Image>& img) {
+    // RGB bytes, row 0 first: with v = 0 at the photo's top, texture t = v
+    // reads row 0 there -- the same texel centres as core::sample().
+    std::vector<unsigned char> rgb(static_cast<std::size_t>(img->w) * img->h * 3);
+    for (std::size_t i = 0; i < img->px.size(); ++i) {
+        const std::uint32_t p = img->px[i];
+        rgb[i * 3 + 0] = static_cast<unsigned char>(p >> 16);
+        rgb[i * 3 + 1] = static_cast<unsigned char>(p >> 8);
+        rgb[i * 3 + 2] = static_cast<unsigned char>(p);
+    }
+    glActiveTexture(GL_TEXTURE1);   // its own unit: unit 0 holds the palette
+    glBindTexture(GL_TEXTURE_2D, m_photo_tex);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, img->w, img->h, 0, GL_RGB, GL_UNSIGNED_BYTE, rgb.data());
+    glActiveTexture(GL_TEXTURE0);
+    m_photo_up = img;
 }
 
 bool GpuView::on_gl_render(const Glib::RefPtr<Gdk::GLContext>&) {
@@ -242,12 +288,12 @@ bool GpuView::on_gl_render(const Glib::RefPtr<Gdk::GLContext>&) {
         return true;
     }
     const core::View v = m_source();
-    if (m_palette_up != core::palette_named(v.palette).name) upload_palette(v.palette);
+    if (!m_palette_up || !(*m_palette_up == v.palette)) upload_palette(v.palette);
 
     // Framebuffer pixels (HiDPI: the GL area's buffer is scale x the widget).
     const int sf = std::max(get_scale_factor(), 1);
     const int fw = get_width() * sf, fh = get_height() * sf;
-    const core::Rgb in = core::palette_named(v.palette).inside;
+    const core::Rgb in = v.palette.inside;
 
     glViewport(0, 0, fw, fh);
     glUseProgram(m_prog);
@@ -261,6 +307,23 @@ bool GpuView::on_gl_render(const Glib::RefPtr<Gdk::GLContext>&) {
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, m_tex);
     glUniform1i(m_u_pal, 0);
+    glUniform1f(m_u_density, static_cast<float>(v.palette.density));
+
+    // s005: the trap, when it is on, the family traps, and the photo loaded.
+    std::shared_ptr<const core::Image> photo;
+    if (v.trap.on && v.family != core::Family::Newton && m_photo_source) photo = m_photo_source(v.trap.photo);
+    const bool trap = photo && !photo->empty();
+    if (trap && photo != m_photo_up) upload_photo(photo);
+    glUniform1i(m_u_trap, trap ? 1 : 0);
+    if (trap) {
+        const double aspect = static_cast<double>(photo->h) / photo->w;
+        glUniform2f(m_u_trap_c, static_cast<float>(v.trap.x), static_cast<float>(v.trap.y));
+        glUniform2f(m_u_trap_size, static_cast<float>(v.trap.size), static_cast<float>(v.trap.size * aspect));
+    }
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, m_photo_tex);
+    glUniform1i(m_u_photo, 1);
+    glActiveTexture(GL_TEXTURE0);
     glBindVertexArray(m_vao);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glBindVertexArray(0);

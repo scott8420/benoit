@@ -1,10 +1,15 @@
 #include "Shell.hpp"
 #include "Log.hpp"
+#include "Explain.hpp"
+#include "core/Bundle.hpp"
 #include "core/Palette.hpp"
+#include "core/Recents.hpp"
 
 #include <gtkmm/editable.h>
 #include <gtkmm/textview.h>
 #include <glibmm/markup.h>
+#include <glibmm/miscutils.h>
+#include <glibmm/variant.h>
 
 #include <cmath>
 #include <format>
@@ -37,6 +42,7 @@ void Shell::on_doc_changed() {  // helper
     update_preview();   // a family change hides it; a palette change recolours it
     sync_controls();
     update_status();
+    update_title();
 }
 
 // The preview shows while the pointer is over the Mandelbrot (and the menu
@@ -69,9 +75,29 @@ void Shell::sync_controls() {  // helper
     const auto& fams = core::families();
     for (guint i = 0; i < fams.size(); ++i)
         if (fams[i] == v.family && m_family.get_selected() != i) m_family.set_selected(i);
+    // The list is the built-ins, then "Custom": an edited palette shows Custom.
     const auto& pals = core::palettes();
+    guint want = static_cast<guint>(pals.size());
     for (guint i = 0; i < pals.size(); ++i)
-        if (pals[i].name == v.palette && m_palette.get_selected() != i) m_palette.set_selected(i);
+        if (pals[i] == v.palette) want = i;
+    if (m_palette.get_selected() != want) m_palette.set_selected(want);
+    m_palette_editor.refresh();
+    const bool ifs = v.family == core::Family::Ifs;
+    m_ifs_button.set_visible(ifs);
+    m_ifs_panel.refresh(!v.trap.photo.empty() && m_photos.get(v.trap.photo), m_explorer.selected_map());
+    if (ifs) {
+        std::string score;
+        if (const core::Mask* m = subject_mask()) {
+            const auto sc = core::collage_score(v.ifs, *m);
+            score = std::format("Covers {:.0f}% of the subject; {:.0f}% of the copies spill over.",
+                                100 * sc.covered, 100 * sc.spill);
+        }
+        m_ifs_panel.set_score(score);
+    }
+    m_iterations.set_sensitive(!ifs);   // the chaos game has no iteration count
+    m_auto_iter.set_sensitive(!ifs);
+    refresh_maths();
+    m_photo_panel.refresh(v.trap.photo.empty() ? std::string() : (m_photos.get(v.trap.photo) ? std::string() : m_photos.error(v.trap.photo)));
     // The field shows what the renderer uses -- the automatic count while
     // Auto is on, so you can watch it climb as you zoom.
     if (static_cast<int>(m_iterations.get_value()) != v.iterations()) m_iterations.set_value(v.iterations());
@@ -84,7 +110,11 @@ void Shell::update_status() {  // helper
     const core::View v = m_doc.view();
     std::string s{core::family_name(v.family)};
     if (v.family == core::Family::Julia) s += "  c = " + cx_text(v.jr, v.ji, 4);
-    s += "   " + mag_text(v.magnification());
+    // The IFS's x1 is its own home framing, not the Mandelbrot's 3 units.
+    s += "   " + mag_text(v.family == core::Family::Ifs ? core::home_of(v).span / v.span : v.magnification());
+    if (v.family == core::Family::Ifs)
+        s += std::format("   {} map{}", v.ifs.maps.size(), v.ifs.maps.size() == 1 ? "" : "s");
+    else if (v.trap.on && v.family != core::Family::Newton && m_photos.get(v.trap.photo)) s += "   photo trap";
     if (m_hover) s += "   " + cx_text(m_hover->x, m_hover->y, digits_for(v.span));
     if (!m_explorer.cpu_active())  s += "   GPU";
     else if (m_render_ms > 0)      s += std::format("   CPU {:.0f} ms", m_render_ms);
@@ -135,13 +165,79 @@ void Shell::refresh_right_drawer() {  // helper: the report drawer
     if (v.family == core::Family::Julia)
         m += std::format("Julia c  <tt>{:.6f} {:+.6f} i</tt>\n", v.jr, v.ji);
     m += std::format("Iterations  <tt>{}</tt>  ({})\n", v.iterations(), v.auto_iter ? "auto" : "fixed");
-    m += "Palette  " + v.palette + "\n\n";
+    m += "Palette  " + Glib::Markup::escape_text(v.palette.name).raw() + "\n";
+    if (!v.trap.photo.empty()) {
+        const auto slash = v.trap.photo.find_last_of('/');
+        const std::string nm = slash == std::string::npos ? v.trap.photo : v.trap.photo.substr(slash + 1);
+        m += "Photo  " + Glib::Markup::escape_text(nm).raw() + (v.trap.on ? "" : "  (trap off)") + "\n";
+        if (v.trap.on)
+            m += std::format("Trap  <tt>{:.6g} {:+.6g} i</tt>, {:.4g} wide\n", v.trap.x, v.trap.y, v.trap.size);
+    }
+    m += "\n";
     if (m_render_ms > 0)
         m += std::format("Last render  {} × {} px in {:.0f} ms\n", m_render_w, m_render_h, m_render_ms);
     m += std::string("Drawn by  ") + (m_explorer.cpu_active() ? "the CPU" : "the GPU") + "\n";
     m += "GPU  " + Glib::Markup::escape_text(m_gpu.describe()).raw() + "\n";
     m += std::format("Undo steps  {}", m_journal.size());
     m_right_report.set_markup(m);
+}
+
+// ── s005: saved work ───────────────────────────────────────────────────────
+bool Shell::is_dirty() const {  // helper
+    return !(m_doc.view() == m_saved);
+}
+
+// "Sea — Benoit", "• Sea — Benoit" with unsaved changes; "Benoit" untitled
+// and clean (a fresh view is nothing to lose).
+void Shell::update_title() {  // helper
+    const bool dirty = is_dirty();
+    std::string t = m_bundle.empty() ? (dirty ? "Untitled" : "") : core::bundle_name(m_bundle);
+    if (!t.empty()) t = (dirty ? "• " : "") + t + " — Benoit";
+    else            t = "Benoit";
+    if (get_title().raw() != t) set_title(t);
+    if (auto a = std::dynamic_pointer_cast<Gio::SimpleAction>(lookup_action("save")))
+        a->set_enabled(dirty || m_bundle.empty());
+}
+
+void Shell::remember_recent(const std::string& dir) {  // helper
+    core::recents_add(m_recents, dir);
+    core::save_recents(Glib::get_user_config_dir() + "/benoit/recent.json", m_recents);
+    rebuild_recent_menu();
+}
+
+void Shell::rebuild_recent_menu() {  // helper
+    if (!m_recent_menu) return;
+    m_recent_menu->remove_all();
+    for (const auto& p : m_recents) {
+        auto item = Gio::MenuItem::create(core::bundle_name(p), "");
+        item->set_action_and_target("win.open-recent", Glib::Variant<Glib::ustring>::create(p));
+        m_recent_menu->append_item(item);
+    }
+    if (m_recents.empty()) m_recent_menu->append("No saved views yet", "win.none");
+}
+
+void Shell::say(const std::string& note) {  // helper
+    m_said = note;
+    update_status();
+}
+
+// s006: the left drawer's "The maths" follows the family (set only on a change).
+void Shell::refresh_maths() {  // helper
+    const auto f = m_doc.view().family;
+    if (f == m_maths_family && !m_maths.get_text().empty()) return;
+    m_maths_family = f;
+    m_maths.set_markup(maths_markup(f));
+}
+
+const core::Mask* Shell::subject_mask() {  // helper
+    const core::View v = m_doc.view();
+    auto photo = v.trap.photo.empty() ? nullptr : m_photos.get(v.trap.photo);
+    if (!photo) return nullptr;
+    if (photo != m_mask_photo) {
+        m_mask = core::subject_mask(*photo);
+        m_mask_photo = photo;
+    }
+    return &m_mask;
 }
 
 }  // namespace benoit

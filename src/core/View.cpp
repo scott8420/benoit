@@ -27,6 +27,7 @@ View home_of(const View& v, Family f) {
     case Family::Tricorn:     h.cx = -0.3;  h.cy = 0.0;  h.span = 3.6; break;
     case Family::Multibrot3:  h.cx = 0.0;   h.cy = 0.0;  h.span = 3.0; break;
     case Family::Newton:      h.cx = 0.0;   h.cy = 0.0;  h.span = 3.0; break;
+    case Family::Ifs:         h.cx = 0.0;   h.cy = 0.0;  h.span = 1.1 * std::max(v.ifs.frame_h, 0.7); break;
     }
     return h;
 }
@@ -92,9 +93,16 @@ View boxed(View v, double x0, double y0, double x1, double y1, int w, int h, boo
 
 bool fp32_can_draw(const View& v, int h_px) {
     if (h_px <= 0) return false;
+    if (v.family == Family::Ifs) return false;   // s006: the chaos game is the CPU's
     const double pixel = v.span / h_px;
     const double at = std::max({1.0, std::fabs(v.cx), std::fabs(v.cy), std::fabs(v.jr), std::fabs(v.ji)});
-    return pixel >= 4e-7 * at;
+    if (pixel < 4e-7 * at) return false;
+    // s005: the trap's test runs in fp32 too; a trap far smaller than where
+    // it sits would come out blocky.
+    if (v.trap.on && v.family != Family::Newton &&
+        v.trap.size < 1e-4 * std::max({1.0, std::fabs(v.trap.x), std::fabs(v.trap.y)}))
+        return false;
+    return true;
 }
 
 // ── the store ──────────────────────────────────────────────────────────────
@@ -195,8 +203,122 @@ bool set_auto_iterations(DocJournal& j, Document& d, bool on) {
 
 bool set_palette(DocJournal& j, Document& d, const std::string& name) {
     View v = d.view();
-    v.palette = palette_named(name).name;   // unknown -> the default, never junk
-    return write(j, d, "Palette " + v.palette, v);
+    v.palette = palette_named(name);   // unknown -> the default, never junk
+    return write(j, d, "Palette " + v.palette.name, v);
+}
+
+namespace {
+bool edit_palette(DocJournal& j, Document& d, const std::string& label, const Palette& p,
+                  const std::string& merge = {}) {
+    View v = d.view();
+    v.palette = p;
+    return write(j, d, label, v, merge);
+}
+}  // namespace
+
+bool set_photo(DocJournal& j, Document& d, const std::string& path, double aspect) {
+    View v = d.view();
+    if (path.empty()) return false;
+    // s006: the IFS frame takes the photo's shape; the maps keep their place on it.
+    if (aspect > 0) v.ifs = reframed(v.ifs, aspect);
+    if (v.trap.photo.empty()) {   // the first photo lands where you are looking
+        v.trap.x = v.cx;
+        v.trap.y = v.cy;
+        v.trap.size = std::clamp(v.span / 3.0, kMinTrapSize, kMaxTrapSize);
+    }
+    v.trap.photo = path;
+    v.trap.on = true;
+    const auto slash = path.find_last_of('/');
+    return write(j, d, "Photo \u201c" + (slash == std::string::npos ? path : path.substr(slash + 1)) + "\u201d", v);
+}
+bool trap_on(DocJournal& j, Document& d, bool on) {
+    View v = d.view();
+    if (on && v.trap.photo.empty()) return false;   // nothing to trap with
+    v.trap.on = on;
+    return write(j, d, on ? "Orbit trap on" : "Orbit trap off", v);
+}
+bool trap_size(DocJournal& j, Document& d, double size) {
+    View v = d.view();
+    v.trap.size = std::clamp(size, kMinTrapSize, kMaxTrapSize);
+    return write(j, d, "Trap size", v, "trapsize");
+}
+bool trap_here(DocJournal& j, Document& d) {
+    View v = d.view();
+    v.trap.x = v.cx;
+    v.trap.y = v.cy;
+    v.trap.size = std::clamp(v.span / 3.0, kMinTrapSize, kMaxTrapSize);
+    return write(j, d, "Trap here", v);
+}
+
+// ── s006: the IFS ─────────────────────────────────────────────────────────
+bool ifs_preset(DocJournal& j, Document& d, const std::string& name) {
+    View v = d.view();
+    v.ifs.maps = core::ifs_preset(name, v.ifs.frame_h).maps;
+    return write(j, d, "Maps: " + name, v);
+}
+int ifs_add_map(DocJournal& j, Document& d) {
+    View v = d.view();
+    if (v.ifs.maps.size() >= kMaxMaps) return -1;
+    v.ifs.maps.push_back(new_map(v.ifs));
+    if (!write(j, d, "Add map", v)) return -1;
+    return static_cast<int>(v.ifs.maps.size()) - 1;
+}
+bool ifs_remove_map(DocJournal& j, Document& d, std::size_t i) {
+    View v = d.view();
+    if (i >= v.ifs.maps.size() || v.ifs.maps.size() <= 1) return false;   // never none
+    v.ifs.maps.erase(v.ifs.maps.begin() + static_cast<std::ptrdiff_t>(i));
+    return write(j, d, "Remove map", v);
+}
+bool ifs_set_map(DocJournal& j, Document& d, std::size_t i, const Map& m, const std::string& label) {
+    View v = d.view();
+    if (i >= v.ifs.maps.size()) return false;
+    if (!(map_stretch(m) < 1.0)) return false;   // would not shrink: the picture would fly apart
+    for (double x : {m.a, m.b, m.c, m.d, m.e, m.f}) if (!std::isfinite(x)) return false;
+    v.ifs.maps[i] = m;
+    return write(j, d, label, v, "map" + std::to_string(i));
+}
+bool ifs_flip(DocJournal& j, Document& d, std::size_t i) {
+    View v = d.view();
+    if (i >= v.ifs.maps.size()) return false;
+    v.ifs.maps[i] = flipped(v.ifs.maps[i]);
+    return write(j, d, "Flip map", v);
+}
+bool ifs_set_maps(DocJournal& j, Document& d, const std::vector<Map>& maps, const std::string& label) {
+    View v = d.view();
+    Ifs s = v.ifs;
+    s.maps = maps;
+    if (!ifs_ok(s)) return false;
+    v.ifs = s;
+    return write(j, d, label, v);
+}
+void map_drag_begin(DocJournal& j, const std::string& label) { j.begin(label, kIds); }
+bool map_drag_end(DocJournal& j) { return j.commit(); }
+void map_drag_cancel(DocJournal& j) { j.cancel(); }
+
+bool ifs_colour(DocJournal& j, Document& d, Ifs::Colour c) {
+    View v = d.view();
+    v.ifs.colour = c;
+    return write(j, d, c == Ifs::Colour::Photo ? "Colour from the photo" : "Colour by map", v);
+}
+
+bool palette_add_stop(DocJournal& j, Document& d) {
+    return edit_palette(j, d, "Add colour stop", with_stop_added(d.view().palette));
+}
+bool palette_remove_stop(DocJournal& j, Document& d, std::size_t i) {
+    return edit_palette(j, d, "Remove colour stop", with_stop_removed(d.view().palette, i));
+}
+bool palette_move_stop(DocJournal& j, Document& d, std::size_t i, double t) {
+    return edit_palette(j, d, "Move colour stop", with_stop_moved(d.view().palette, i, t),
+                        "stop:" + std::to_string(i));
+}
+bool palette_stop_colour(DocJournal& j, Document& d, std::size_t i, Rgb c) {
+    return edit_palette(j, d, "Stop colour", with_stop_colour(d.view().palette, i, c));
+}
+bool palette_density(DocJournal& j, Document& d, double density) {
+    return edit_palette(j, d, "Band density", with_density(d.view().palette, density), "density");
+}
+bool palette_inside(DocJournal& j, Document& d, Rgb c) {
+    return edit_palette(j, d, "Inside colour", with_inside(d.view().palette, c));
 }
 
 bool home(DocJournal& j, Document& d) {
@@ -218,6 +340,30 @@ const std::vector<Verb>& verbs() {
         {"zoom_to_box",    [](DocJournal& j, Document& d) { zoom_to_box(j, d, 100, 80, 300, 200, W, H, false); }},
         {"zoom_out_box",   [](DocJournal& j, Document& d) { zoom_to_box(j, d, 500, 300, 700, 450, W, H, true); }},
         {"set_palette",    [](DocJournal& j, Document& d) { set_palette(j, d, "Ocean"); }},
+        {"set_photo",      [](DocJournal& j, Document& d) { set_photo(j, d, "/tmp/photo.png"); }},
+        {"trap_on",        [](DocJournal& j, Document& d) { set_photo(j, d, "/tmp/p.png"); trap_on(j, d, false); trap_on(j, d, true); }},
+        {"trap_size",      [](DocJournal& j, Document& d) { trap_size(j, d, 0.3); }},
+        {"trap_here",      [](DocJournal& j, Document& d) { zoom_at(j, d, 100, 100, W, H, 3.0); trap_here(j, d); }},
+        {"ifs_preset",     [](DocJournal& j, Document& d) { ifs_preset(j, d, "Tree"); }},
+        {"ifs_add_map",    [](DocJournal& j, Document& d) { ifs_add_map(j, d); }},
+        {"ifs_remove_map", [](DocJournal& j, Document& d) { ifs_remove_map(j, d, 1); }},
+        {"ifs_set_map",    [](DocJournal& j, Document& d) {
+             Map m = d.view().ifs.maps[0]; m.e += 0.1; ifs_set_map(j, d, 0, m, "Move map"); }},
+        {"ifs_colour",     [](DocJournal& j, Document& d) { ifs_colour(j, d, Ifs::Colour::Maps); }},
+        {"ifs_flip",       [](DocJournal& j, Document& d) { ifs_flip(j, d, 2); }},
+        {"ifs_set_maps",   [](DocJournal& j, Document& d) {
+             ifs_set_maps(j, d, core::ifs_preset("Quarters", d.view().ifs.frame_h).maps, "Auto-fit"); }},
+        {"map_drag",       [](DocJournal& j, Document& d) {
+             const Map m0 = d.view().ifs.maps[1];
+             map_drag_begin(j, "Turn map");
+             for (int k = 1; k <= 4; ++k) ifs_set_map(j, d, 1, turned(m0, 0.1 * k), "Turn map");
+             map_drag_end(j); }},
+        {"palette_add_stop",    [](DocJournal& j, Document& d) { palette_add_stop(j, d); }},
+        {"palette_remove_stop", [](DocJournal& j, Document& d) { palette_remove_stop(j, d, 1); }},
+        {"palette_move_stop",   [](DocJournal& j, Document& d) { palette_move_stop(j, d, 1, 0.25); }},
+        {"palette_stop_colour", [](DocJournal& j, Document& d) { palette_stop_colour(j, d, 0, Rgb{1, 2, 3}); }},
+        {"palette_density",     [](DocJournal& j, Document& d) { palette_density(j, d, 2.5); }},
+        {"palette_inside",      [](DocJournal& j, Document& d) { palette_inside(j, d, Rgb{9, 9, 9}); }},
         {"home",           [](DocJournal& j, Document& d) { zoom_at(j, d, 0, 0, W, H, 4.0); home(j, d); }},
     };
     return table;

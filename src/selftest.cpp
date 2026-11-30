@@ -11,6 +11,8 @@
 //
 //   cmake --build build --target benoit_selftest && ./build/benoit_selftest
 
+#include "core/Bundle.hpp"
+#include "core/Collage.hpp"
 #include "core/Drawers.hpp"
 #include "core/Fractal.hpp"
 #include "core/Palette.hpp"
@@ -26,6 +28,7 @@
 #include <atomic>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -365,7 +368,7 @@ int main() {
         }
         {
             core::View n = core::home_of(core::View{}, Family::Newton);
-            const auto& pal = core::palette_named(n.palette);
+            const auto& pal = n.palette;
             const auto c0 = core::colour_at(n, pal, 1.3, 0, 100), c1 = core::colour_at(n, pal, -0.4, 0.9, 100);
             check("newton: different roots, different colours", !(c0 == c1));
             check("newton: the critical point is the inside colour", core::colour_at(n, pal, 0, 0, 100) == pal.inside);
@@ -397,10 +400,59 @@ int main() {
         check("palette: wraps (t = 1.25 is t = 0.25)", bw.at(1.25) == bw.at(0.25));
         check("palette: the last stop runs back round to the first", bw.at(0.75) == core::Rgb{100, 50, 25});
         check("palette: negative t wraps too", bw.at(-0.75) == bw.at(0.25));
-        check("palette: inside colour for kInside", bw.shade(core::kInside, 1) == core::Rgb{1, 2, 3});
+        check("palette: inside colour for kInside", bw.shade(core::kInside) == core::Rgb{1, 2, 3});
         check("palette: unknown name -> the default",
               core::palette_named("Nope").name == core::palettes().front().name);
         check("palette: pack is 0x00RRGGBB", core::pack({0x12, 0x34, 0x56}) == 0x123456u);
+
+        // s004: the editing rules keep the invariants.
+        const auto valid = [](const core::Palette& p) {
+            if (p.stops.size() < 2 || p.stops.front().t != 0.0) return false;
+            for (std::size_t i = 1; i < p.stops.size(); ++i)
+                if (!(p.stops[i].t >= p.stops[i - 1].t + core::kStopGap - 1e-12) || !(p.stops[i].t < 1.0)) return false;
+            return p.density >= core::kMinDensity && p.density <= core::kMaxDensity;
+        };
+        const core::Palette ember = core::palette_named("Ember");
+        check("edit: built-ins are valid, and match themselves",
+              valid(ember) && core::builtin_match(ember) == &core::palettes().front());
+        {
+            const auto m = core::with_stop_moved(ember, 2, 0.0);
+            check("edit: a stop moved past its neighbour stops kStopGap short",
+                  valid(m) && std::fabs(m.stops[2].t - (ember.stops[1].t + core::kStopGap)) < 1e-12);
+            const auto m2 = core::with_stop_moved(ember, ember.stops.size() - 1, 5.0);
+            check("edit: the last stop stops short of 1", valid(m2) && m2.stops.back().t < 1.0);
+            check("edit: stop 0 never moves", core::with_stop_moved(ember, 0, 0.5) == ember);
+            check("edit: an edited palette is no longer the built-in, and says so",
+                  core::builtin_match(m) == nullptr && m.name == "Ember (edited)");
+            check("edit: '(edited)' is added once", core::edited_name("Ember (edited)") == "Ember (edited)");
+        }
+        {
+            const auto a1 = core::with_stop_added(ember);
+            check("edit: add puts one more stop in, still valid", valid(a1) && a1.stops.size() == ember.stops.size() + 1);
+            bool same = true;
+            for (int k = 0; k < 200; ++k) {
+                const auto ca = a1.at(k / 200.0), cb = ember.at(k / 200.0);
+                same = same && std::abs(ca.r - cb.r) <= 1 && std::abs(ca.g - cb.g) <= 1 && std::abs(ca.b - cb.b) <= 1;
+            }
+            check("edit: adding a stop leaves the gradient as it was (to 1/255)", same);
+            core::Palette full = ember;
+            for (int k = 0; k < 40; ++k) full = core::with_stop_added(full);
+            check("edit: stops cap at kMaxStops", full.stops.size() == core::kMaxStops && valid(full));
+        }
+        {
+            core::Palette two = core::palette_named("Graphite");
+            check("edit: never below two stops", core::with_stop_removed(two, 1) == two);
+            check("edit: never remove stop 0", core::with_stop_removed(ember, 0) == ember);
+            const auto r = core::with_stop_removed(ember, 2);
+            check("edit: remove takes the one asked", valid(r) && r.stops.size() == ember.stops.size() - 1 &&
+                  r.stops[2] == ember.stops[3]);
+        }
+        check("edit: density clamps", core::with_density(ember, 100).density == core::kMaxDensity &&
+                                       core::with_density(ember, 0).density == core::kMinDensity);
+        check("edit: density changes the bands", !(core::with_density(ember, 2).shade(10) == ember.shade(10)));
+        check("edit: recolouring to the same colour is no change",
+              core::with_stop_colour(ember, 1, ember.stops[1].c) == ember &&
+              core::with_inside(ember, ember.inside) == ember);
     }
 
     {
@@ -442,10 +494,10 @@ int main() {
         }
         {
             core::View j = v;
-            j.max_iter = 999; j.palette = "Moss"; j.cx = 5;
+            j.max_iter = 999; j.palette = core::palette_named("Moss"); j.cx = 5;
             const auto h = core::home_of(j, core::Family::Julia);
             check("view: home keeps iterations, palette, Julia c",
-                  h.max_iter == 999 && h.palette == "Moss" && h.jr == j.jr && h.cx == 0.0);
+                  h.max_iter == 999 && h.palette.name == "Moss" && h.jr == j.jr && h.cx == 0.0);
         }
     }
 
@@ -500,11 +552,11 @@ int main() {
             check("fp32: no pixels, no GPU", !core::fp32_can_draw(h, 0));
         }
         {
-            core::View m; m.palette = "Ocean"; m.auto_iter = false; m.max_iter = 50; m.span = 1e-3;
+            core::View m; m.palette = core::palette_named("Ocean"); m.auto_iter = false; m.max_iter = 50; m.span = 1e-3;
             const auto j = core::julia_preview(m, -0.75, 0.11);
             check("preview: the Julia set for the point, at home, in the palette, auto iterations",
                   j.family == core::Family::Julia && j.jr == -0.75 && j.ji == 0.11 &&
-                  j.cx == 0.0 && j.span == 3.0 && j.palette == "Ocean" && j.auto_iter);
+                  j.cx == 0.0 && j.span == 3.0 && j.palette.name == "Ocean" && j.auto_iter);
         }
         check("auto iter: 256 at home", core::auto_iterations(3.0) == 256, std::to_string(core::auto_iterations(3.0)));
         check("auto iter: rises with zoom",
@@ -533,6 +585,347 @@ int main() {
             check("auto iter: the renderer uses iterations(), not max_iter",
                   d.view().iterations() == core::auto_iterations(d.view().span));
         }
+    }
+
+    {
+        std::cout << "\n-- s005: orbit trap --\n";
+        core::Trap t; t.x = 1; t.y = 2; t.size = 4;
+        double u = 0, v = 0;
+        check("trap: its centre is the photo's centre", core::trap_uv(t, 0.5, 1, 2, u, v) && u == 0.5 && v == 0.5);
+        check("trap: up in the plane is up in the photo (v falls)", core::trap_uv(t, 0.5, 1, 2.5, u, v) && v < 0.5);
+        check("trap: the height follows the photo's aspect",
+              core::trap_uv(t, 0.5, 1, 2.99, u, v) && !core::trap_uv(t, 0.5, 1, 3.01, u, v));
+        check("trap: outside is outside", !core::trap_uv(t, 0.5, 3.01, 2, u, v));
+        core::Image ph; ph.w = 2; ph.h = 2; ph.px = {0xff0000, 0x00ff00, 0x0000ff, 0xffffff};
+        check("sample: a texel centre is that texel", core::sample(ph, 0.25, 0.25) == core::Rgb{255, 0, 0} &&
+                                                     core::sample(ph, 0.75, 0.75) == core::Rgb{255, 255, 255});
+        check("sample: between texels blends", core::sample(ph, 0.5, 0.25) == core::Rgb{128, 128, 0});
+        check("sample: clamps at the edge", core::sample(ph, 0.0, 0.0) == core::Rgb{255, 0, 0});
+        {
+            core::Trap far; far.x = 100; far.size = 1;
+            const auto r = core::escape_trapped(core::Family::Mandelbrot, 0.5, 0.5, 0, 0, 500, far, 1.0);
+            check("trap: a trap nothing reaches changes nothing",
+                  !r.hit && std::fabs(r.mu - core::escape(core::Family::Mandelbrot, 0.5, 0.5, 0, 0, 500)) < 1e-12);
+            core::Trap big; big.size = 10;
+            const auto h = core::escape_trapped(core::Family::Mandelbrot, 0.3, -0.2, 0, 0, 500, big, 1.0);
+            check("trap: a trap over everything catches z1 = c, in its place",
+                  h.hit && std::fabs(h.u - (0.3 / 10 + 0.5)) < 1e-12 && std::fabs(h.v - (0.5 + 0.2 / 10)) < 1e-12);
+            core::Trap small; small.x = -0.1225; small.y = 0.7449; small.size = 0.05;   // near an interior 3-cycle
+            const auto ih = core::escape_trapped(core::Family::Mandelbrot, -0.12, 0.75, 0, 0, 2000, small, 1.0);
+            check("trap: an interior point's orbit can land (no cardioid shortcut)", ih.hit);
+            for (auto f : {core::Family::Julia, core::Family::BurningShip, core::Family::Tricorn, core::Family::Multibrot3}) {
+                const auto a = core::escape_trapped(f, 0.9, 0.4, -0.8, 0.156, 300, far, 1.0);
+                check(std::string("trap: far trap == escape() for ") + std::string(core::family_name(f)),
+                      !a.hit && std::fabs(a.mu - core::escape(f, 0.9, 0.4, -0.8, 0.156, 300)) < 1e-12);
+            }
+        }
+        {
+            core::View vw; vw.trap.on = true; vw.trap.photo = "x"; vw.trap.size = 10;
+            const auto& pal = vw.palette;
+            core::Image grey; grey.w = grey.h = 4; grey.px.assign(16, 0x808080);
+            check("colour_at: trap on + photo -> the photo's colour", core::colour_at(vw, pal, 0.3, 0.1, 100, &grey) == core::Rgb{128, 128, 128});
+            check("colour_at: no photo loaded -> the palette as before",
+                  core::colour_at(vw, pal, 0.3, 0.1, 100, nullptr) == core::colour_at(core::View{}, pal, 0.3, 0.1, 100));
+            core::View nw = vw; nw.family = core::Family::Newton;
+            check("colour_at: Newton ignores the trap",
+                  core::colour_at(nw, pal, 1.3, 0, 100, &grey) == core::colour_at(nw, pal, 1.3, 0, 100, nullptr));
+            core::Image a, b; core::RenderOptions o1, o7; o1.threads = 1; o7.threads = 7; o1.photo = o7.photo = &grey;
+            vw.trap.size = 0.5;
+            core::render(vw, 64, 48, a, o1); core::render(vw, 64, 48, b, o7);
+            check("render: trapped, threads change nothing", a.px == b.px);
+        }
+        {
+            using core::Document; using core::View;
+            Document d; core::DocJournal j{d};
+            d.set_door([&] { return j.open(); });
+            { Document::Loading l(d); d.put(Document::kView, View{}); }
+            check("trap verbs: no photo, no trap", !core::doc::trap_on(j, d, true));
+            core::doc::set_photo(j, d, "/pics/tree.jpg");
+            check("trap verbs: a photo turns the trap on, named", d.view().trap.on && j.undo_label() == "Photo \u201ctree.jpg\u201d", j.undo_label());
+            check("trap verbs: the first photo lands on the view",
+                  d.view().trap.x == d.view().cx && d.view().trap.y == d.view().cy &&
+                  std::fabs(d.view().trap.size - d.view().span / 3.0) < 1e-12);
+            {
+                core::Trap before = d.view().trap;
+                core::doc::set_photo(j, d, "/pics/sea.jpg");
+                check("trap verbs: a second photo keeps the trap where it was",
+                      d.view().trap.x == before.x && d.view().trap.size == before.size && d.view().trap.photo == "/pics/sea.jpg");
+                j.undo();
+            }
+            for (int k = 1; k <= 5; ++k) core::doc::trap_size(j, d, 1.0 + 0.1 * k);
+            check("trap verbs: size nudges merge", j.size() == 2, std::to_string(j.size()));
+            core::doc::trap_size(j, d, 1e9);
+            check("trap verbs: size clamps", d.view().trap.size == core::kMaxTrapSize);
+            j.undo(); j.undo();
+            check("trap verbs: undo takes the photo away again", d.view().trap == core::Trap{});
+        }
+    }
+
+    {
+        std::cout << "\n-- s006: IFS and the chaos game --\n";
+        using core::Ifs; using core::Map;
+        check("ifs: the family is listed and named", core::family_name(core::Family::Ifs) == "IFS" &&
+              core::families().back() == core::Family::Ifs);
+        bool presets_ok = true;
+        for (const auto& name : core::ifs_presets()) {
+            const Ifs s = core::ifs_preset(name, 0.75);
+            const core::Box b = core::ifs_bounds(s);
+            presets_ok = presets_ok && core::ifs_ok(s) && s.frame_h == 0.75 &&
+                         b.x0 >= -0.5 - 1e-3 && b.x1 <= 0.5 + 1e-3 && b.y0 >= -0.375 - 1e-3 && b.y1 <= 0.375 + 1e-3 &&
+                         (b.x1 - b.x0) > 0.3;
+            if (!presets_ok) std::cout << "    preset " << name << " out of frame\n";
+        }
+        check("ifs: every preset draws, fitted inside its frame", presets_ok);
+        check("ifs: an unknown preset is the fern", core::ifs_preset("Nope", 1.0) == core::ifs_preset("Fern", 1.0));
+        {
+            const auto w = core::ifs_weights(core::ifs_preset("Fern", 1.0));
+            double sum = 0; for (double x : w) sum += x;
+            check("ifs: weights sum to 1; the flat stem still gets its floor",
+                  std::fabs(sum - 1) < 1e-12 && w[0] > 0.005 && w[1] > 0.6, std::to_string(w[0]));
+        }
+        check("ifs: stretch of a rotation is 1, of a half is 0.5",
+              std::fabs(core::map_stretch({0.6, -0.8, 0.8, 0.6, 0, 0}) - 1.0) < 1e-12 &&
+              std::fabs(core::map_stretch({0.5, 0, 0, 0.5, 3, 4}) - 0.5) < 1e-12);
+        {
+            Ifs grow; grow.maps = {{1.1, 0, 0, 0.5, 0, 0}};
+            check("ifs: a map that grows is refused", !core::ifs_ok(grow) && !core::ifs_ok(Ifs{}));
+        }
+        {
+            // Reframing keeps a map's place on the frame: its quad scales with it.
+            const Map m{0.3, 0.1, -0.2, 0.4, 0.1, 0.05};
+            const auto q0 = core::map_quad(m, 1.0), q1 = core::map_quad(core::reframed(m, 1.0, 0.5), 0.5);
+            bool same = true;
+            for (int i = 0; i < 4; ++i) same = same && std::fabs(q1.x[i] - q0.x[i]) < 1e-12 && std::fabs(q1.y[i] - 0.5 * q0.y[i]) < 1e-12;
+            check("ifs: reframed maps keep their place on the frame", same);
+        }
+        {
+            // Quarters tile the frame: its attractor is the whole frame, so
+            // coloured from a photo it IS the photo.
+            core::Image photo; photo.w = 2; photo.h = 2;
+            photo.px = {0xff0000, 0x00ff00, 0x0000ff, 0xffffff};
+            Ifs q = core::ifs_preset("Quarters", 1.0);
+            core::Image img;
+            core::ChaosOptions o; o.threads = 2; o.photo = &photo; o.hits_per_pixel = 60;
+            core::chaos_game(q, core::palette_named("Ember"), 0, 0, 1.0, 40, 40, img, o);
+            const auto px = [&](int x, int y) { return img.px[static_cast<std::size_t>(y) * 40 + x]; };
+            const auto near = [](std::uint32_t a, std::uint32_t b) {
+                for (int sft : {16, 8, 0}) if (std::abs(int((a >> sft) & 255) - int((b >> sft) & 255)) > 40) return false;
+                return true;
+            };
+            check("chaos: Quarters + photo gives back the photo (its corners)",
+                  near(px(2, 2), 0xff0000) && near(px(37, 2), 0x00ff00) && near(px(2, 37), 0x0000ff) && near(px(37, 37), 0xffffff));
+            core::Image a, b;
+            core::ChaosOptions o1; o1.threads = 3;
+            const Ifs fern = core::ifs_preset("Fern", 1.0);
+            core::chaos_game(fern, core::palette_named("Moss"), 0, 0, 1.1, 64, 64, a, o1);
+            core::chaos_game(fern, core::palette_named("Moss"), 0, 0, 1.1, 64, 64, b, o1);
+            check("chaos: seeded -- the same picture twice", a.px == b.px && a.w == 64);
+            std::size_t lit = 0;
+            for (auto p : a.px) lit += p != core::pack(core::palette_named("Moss").inside);
+            check("chaos: the fern lights some of the frame, not all", lit > 200 && lit < 64 * 64 * 6 / 10, std::to_string(lit));
+            std::atomic<bool> cancel{true};
+            core::ChaosOptions oc; oc.cancel = &cancel;
+            check("chaos: cancel stops it", !core::chaos_game(fern, core::palette_named("Moss"), 0, 0, 1.1, 64, 64, a, oc));
+            core::View iv; iv.family = core::Family::Ifs;
+            core::Image r1, r2;
+            core::RenderOptions ro; ro.threads = 3;
+            core::render(iv, 64, 64, r1, ro);
+            core::chaos_game(iv.ifs, iv.palette, iv.cx, iv.cy, iv.span, 64, 64, r2, {3, 1, nullptr, nullptr, 24});
+            check("render: the IFS family goes to the chaos game", r1.px == r2.px);
+            check("fp32: the IFS is the CPU's", !core::fp32_can_draw(iv, 600));
+        }
+        {
+            using core::Document; using core::View;
+            Document d; core::DocJournal j{d};
+            d.set_door([&] { return j.open(); });
+            { Document::Loading l(d); d.put(Document::kView, View{}); }
+            core::doc::set_family(j, d, core::Family::Ifs);
+            check("ifs verbs: home frames the IFS", d.view().cx == 0 && d.view().span > 1.0);
+            const int i = core::doc::ifs_add_map(j, d);
+            check("ifs verbs: add gives the new index", i == static_cast<int>(d.view().ifs.maps.size()) - 1);
+            Map m = d.view().ifs.maps[i];
+            for (int k = 1; k <= 5; ++k) { m.e = 0.02 * k; core::doc::ifs_set_map(j, d, i, m, "Move map"); }
+            check("ifs verbs: a drag of one map merges into one step", j.size() == 3, std::to_string(j.size()));
+            m.a = 1.5;
+            check("ifs verbs: a map that grows is refused", !core::doc::ifs_set_map(j, d, i, m, "Scale map"));
+            core::doc::ifs_preset(j, d, "Sierpinski");
+            while (d.view().ifs.maps.size() > 1) core::doc::ifs_remove_map(j, d, 0);
+            check("ifs verbs: never fewer than one map", !core::doc::ifs_remove_map(j, d, 0));
+            core::doc::set_photo(j, d, "/pics/wide.jpg", 0.5);
+            check("ifs verbs: a photo reshapes the frame", d.view().ifs.frame_h == 0.5);
+            while (j.can_undo()) j.undo();
+            check("ifs verbs: undo walks it all back", d.view() == View{});
+        }
+        {
+            // The editor's moves keep the copy's centre (e, f) where it is.
+            const Map m{0.4, -0.1, 0.2, 0.3, 0.12, -0.07};
+            const auto centre_kept = [&](const Map& r) { return r.e == m.e && r.f == m.f; };
+            const Map t = core::turned(m, 0.7), k = core::scaled(m, 0.5), f = core::flipped(m);
+            check("editor: turn, scale and flip keep the centre", centre_kept(t) && centre_kept(k) && centre_kept(f));
+            check("editor: a turn keeps the size and adds the angle",
+                  std::fabs(core::map_stretch(t) - core::map_stretch(m)) < 1e-12 &&
+                  std::fabs(std::remainder(core::map_angle(t) - core::map_angle(m) - 0.7, 2 * M_PI)) < 1e-12);
+            check("editor: scaling scales the stretch", std::fabs(core::map_stretch(k) - 0.5 * core::map_stretch(m)) < 1e-12);
+            check("editor: flipping twice is nothing; once reverses the orientation",
+                  core::flipped(f) == m && f.det() == -m.det());
+            check("editor: move moves", core::moved(m, 0.1, 0.2).e == m.e + 0.1 && core::moved(m, 0.1, 0.2).f == m.f + 0.2);
+            using core::Document; using core::View;
+            Document d; core::DocJournal j{d};
+            d.set_door([&] { return j.open(); });
+            { Document::Loading l(d); d.put(Document::kView, View{}); }
+            const Map m0 = d.view().ifs.maps[1];
+            core::doc::map_drag_begin(j, "Move map");
+            for (int i = 1; i <= 20; ++i) core::doc::ifs_set_map(j, d, 1, core::moved(m0, 0.01 * i, 0), "Move map");
+            core::doc::map_drag_end(j);
+            check("editor: a drag is one step, named", j.size() == 1 && j.undo_label() == "Move map", j.undo_label());
+            core::doc::map_drag_begin(j, "Scale map");
+            core::doc::ifs_set_map(j, d, 1, core::scaled(m0, 0.5), "Scale map");
+            core::doc::map_drag_cancel(j);
+            check("editor: a cancelled drag keeps nothing", j.size() == 1 && d.view().ifs.maps[1] == core::moved(m0, 0.2, 0));
+        }
+    }
+
+    {
+        std::cout << "\n-- s006: auto-fit and the collage score --\n";
+        // A photo: a sky-blue background, a white disc for a subject.
+        core::Image ph; ph.w = 160; ph.h = 120; ph.px.assign(160 * 120, 0x4080ff);
+        int disc = 0;
+        for (int y = 0; y < 120; ++y)
+            for (int x = 0; x < 160; ++x)
+                if ((x - 70) * (x - 70) + (y - 64) * (y - 64) < 40 * 40) { ph.px[y * 160 + x] = 0xf0f0e0; ++disc; }
+        const core::Mask m = core::subject_mask(ph, 80);
+        int on = 0; for (auto b : m.on) on += b;
+        check("mask: the grid keeps the photo's shape", m.w == 80 && m.h == 60);
+        check("mask: the disc is the subject, the sky is not",
+              m.at(35, 32) && !m.at(2, 2) && !m.at(78, 58) && std::abs(on * 4 - disc) < disc / 10,
+              std::to_string(on * 4) + " vs " + std::to_string(disc));
+        const auto maps = core::auto_fit(m, 0.75);
+        core::Ifs fit; fit.frame_h = 0.75; fit.maps = maps;
+        const auto sc = core::collage_score(fit, m);
+        check("auto-fit: the copies draw (every one shrinks)", core::ifs_ok(fit) && maps.size() <= core::kMaxMaps,
+              std::to_string(maps.size()) + " maps");
+        check("auto-fit: the copies of the disc cover most of the disc", sc.covered > 0.6, std::to_string(sc.covered));
+        check("auto-fit: little spills onto the sky", sc.spill < 0.15, std::to_string(sc.spill));
+        const auto few = core::auto_fit(m, 0.75, 5);
+        check("auto-fit: a cap keeps the biggest", few.size() == 5 && few.front().a >= few.back().a);
+        core::Image flat; flat.w = 40; flat.h = 30; flat.px.assign(1200, 0x808080);
+        check("auto-fit: no subject gives Quarters",
+              core::auto_fit(core::subject_mask(flat), 0.75) == core::ifs_preset("Quarters", 0.75).maps);
+        {
+            // A full-frame subject: Quarters is a perfect collage of it.
+            core::Mask full; full.w = 40; full.h = 30; full.on.assign(1200, 1);
+            const auto q = core::collage_score(core::ifs_preset("Quarters", 0.75), full);
+            check("score: Quarters is a perfect collage of a full frame", q.covered == 1.0 && q.spill == 0.0);
+            check("auto-fit: a full frame gives Quarters", core::auto_fit(full, 0.75) == core::ifs_preset("Quarters", 0.75).maps);
+            const auto qd = core::collage_score(core::ifs_preset("Quarters", 0.75), m);
+            check("score: auto-fit beats Quarters on the disc", sc.spill < qd.spill && sc.covered > qd.covered,
+                  std::to_string(qd.covered) + " / " + std::to_string(qd.spill));
+        }
+    }
+
+    {
+        std::cout << "\n-- s005: the .benoit bundle --\n";
+        namespace fs = std::filesystem;
+        using core::View;
+        // An awkward view: every field off its default, doubles with no short form.
+        View v;
+        v.family = core::Family::Julia;
+        v.cx = -0.743643887037151; v.cy = 0.131825904205330; v.span = 1.0 / 3.0 * 1e-7;
+        v.jr = -0.8; v.ji = 0.156; v.max_iter = 1234; v.auto_iter = false;
+        v.palette = core::with_stop_colour(core::with_density(core::palette_named("Moss"), 2.75), 1, {1, 2, 3});
+        v.trap = {true, "/somewhere/tree.JPG", 0.1 + 0.2, -1e-9, 0.0123456789};
+        v.ifs = core::reframed(core::ifs_preset("Tree", 0.75), 1.0 / 3.0);
+        v.ifs.colour = core::Ifs::Colour::Maps;
+        {
+            std::string why;
+            const auto back = core::decode_view(core::encode_view(v), &why);
+            check("bundle: encode / decode round-trips bit for bit", back && *back == v, why);
+        }
+        {
+            std::string why;
+            check("bundle: not JSON is refused", !core::decode_view("{nope", &why) && !why.empty());
+            check("bundle: a newer format is refused",
+                  !core::decode_view(R"({"format": 99, "family": "Mandelbrot", "span": 3})", &why) &&
+                  why.find("newer") != std::string::npos, why);
+            check("bundle: an unknown family is refused",
+                  !core::decode_view(R"({"format": 1, "family": "Cauliflower", "span": 3})", &why));
+            check("bundle: a zero span is refused",
+                  !core::decode_view(R"({"format": 1, "family": "Mandelbrot", "span": 0})", &why));
+            const auto m = core::decode_view(R"({"format": 1, "family": "Tricorn", "span": 2})");
+            check("bundle: missing fields keep the defaults",
+                  m && m->family == core::Family::Tricorn && m->span == 2 && m->palette == View{}.palette &&
+                  m->trap == core::Trap{});
+            const auto bad = core::decode_view(
+                R"({"format": 1, "family": "Mandelbrot", "span": 3,
+                    "palette": {"name": "Ocean", "stops": [[0.5, "#000000"], [0.2, "#ffffff"]]}})");
+            check("bundle: a broken palette falls back to the built-in by name",
+                  bad && bad->palette == core::palette_named("Ocean"));
+            const auto noph = core::decode_view(
+                R"({"format": 1, "family": "Mandelbrot", "span": 3, "trap": {"on": true, "photo": ""}})");
+            check("bundle: a trap with no photo is off", noph && !noph->trap.on);
+        }
+        check("bundle: names", core::bundle_path("/a/Sea") == "/a/Sea.benoit" &&
+                               core::bundle_path("/a/Sea.benoit/") == "/a/Sea.benoit" &&
+                               core::bundle_path("/a/Sea.BENOIT") == "/a/Sea.BENOIT" &&
+                               core::bundle_name("/a/Sea.benoit") == "Sea" &&
+                               core::bundle_name("/a/Sea.benoit/") == "Sea");
+
+        const fs::path base = fs::temp_directory_path() / "benoit_selftest_bundle";
+        std::error_code ec;
+        fs::remove_all(base, ec);
+        fs::create_directories(base / "pics", ec);
+        const fs::path photo = base / "pics" / "Tree.JPG";
+        { std::ofstream(photo) << "pretend jpeg"; }
+        View w = v;
+        w.trap.photo = photo.string();
+        const std::string b1 = (base / "Sea.benoit").string();
+        auto s1 = core::save_bundle(b1, w);
+        check("bundle: save ok", s1.ok, s1.error);
+        check("bundle: the photo is copied in, lower-case extension",
+              fs::is_regular_file(base / "Sea.benoit" / "photo.jpg") && s1.note.empty());
+        check("bundle: the saved view points INTO the bundle",
+              s1.view.trap.photo == (base / "Sea.benoit" / "photo.jpg").string(), s1.view.trap.photo);
+        check("bundle: no temporary left behind", !fs::exists(base / "Sea.benoit" / "view.json.tmp"));
+        auto l1 = core::load_bundle(b1);
+        check("bundle: load ok", l1.ok, l1.error);
+        check("bundle: load gives back the saved view", l1.ok && l1.view == s1.view);
+        check("bundle: is_bundle", core::is_bundle(b1) && !core::is_bundle((base / "pics").string()));
+
+        // Save again from the bundle's own copy: nothing to copy, still fine.
+        auto s2 = core::save_bundle(b1, l1.view);
+        check("bundle: re-save in place keeps the photo", s2.ok && s2.view == l1.view &&
+              fs::is_regular_file(base / "Sea.benoit" / "photo.jpg"), s2.error);
+        // Save As elsewhere carries the photo along.
+        const std::string b2 = (base / "Copy.benoit").string();
+        auto s3 = core::save_bundle(b2, l1.view);
+        check("bundle: save as copies the photo along", s3.ok && fs::is_regular_file(base / "Copy.benoit" / "photo.jpg"));
+        // A new photo with another extension replaces the old one.
+        const fs::path png = base / "pics" / "leaf.png";
+        { std::ofstream(png) << "pretend png"; }
+        View w2 = s3.view;
+        w2.trap.photo = png.string();
+        auto s4 = core::save_bundle(b2, w2);
+        check("bundle: the old photo goes when the photo changes",
+              s4.ok && fs::is_regular_file(base / "Copy.benoit" / "photo.png") &&
+              !fs::exists(base / "Copy.benoit" / "photo.jpg"));
+        // A missing photo: saved anyway, with a note, by its old path.
+        View w3 = v;
+        w3.trap.photo = (base / "pics" / "gone.jpg").string();
+        auto s5 = core::save_bundle((base / "Gone.benoit").string(), w3);
+        auto l5 = core::load_bundle((base / "Gone.benoit").string());
+        check("bundle: a missing photo saves with a note", s5.ok && !s5.note.empty());
+        check("bundle: ...and loads with a note, path kept", l5.ok && !l5.note.empty() && l5.view.trap.photo == w3.trap.photo);
+        // Refusals.
+        fs::create_directories(base / "Busy", ec);
+        { std::ofstream(base / "Busy" / "x.txt") << "x"; }
+        check("bundle: a non-empty folder that is not a bundle is refused",
+              !core::save_bundle((base / "Busy").string(), v).ok);
+        check("bundle: a file in the way is refused", !core::save_bundle(photo.string(), v).ok);
+        check("bundle: loading a non-bundle says so", !core::load_bundle((base / "pics").string()).ok);
+        // No photo at all: no photo file.
+        auto s6 = core::save_bundle((base / "Plain.benoit").string(), View{});
+        check("bundle: no photo, no photo file", s6.ok && !fs::exists(base / "Plain.benoit" / "photo"));
+        fs::remove_all(base, ec);
     }
 
     {
@@ -613,7 +1006,7 @@ int main() {
         {   // No-ops are not steps.
             DFix f;
             core::doc::set_family(f.j, f.d, core::Family::Mandelbrot);
-            core::doc::set_palette(f.j, f.d, View{}.palette);
+            core::doc::set_palette(f.j, f.d, View{}.palette.name);
             core::doc::set_auto_iterations(f.j, f.d, true);
             core::doc::home(f.j, f.d);
             check("verbs: same family / palette / auto / home -- no steps", f.j.size() == 0);
@@ -622,9 +1015,20 @@ int main() {
             core::doc::set_iterations(f.j, f.d, 1 << 30);
             check("verbs: iterations clamp to kMaxIter", f.d.view().max_iter == core::kMaxIter);
             check("verbs: iteration nudges merge", f.j.size() == 1);
+            {   // A slider drag on one stop is one step; undo restores the built-in.
+                DFix g;
+                for (int k = 1; k <= 10; ++k) core::doc::palette_move_stop(g.j, g.d, 2, 0.3 + k * 0.01);
+                check("palette verbs: a stop drag merges into one step", g.j.size() == 1);
+                core::doc::palette_density(g.j, g.d, 2.0);
+                core::doc::palette_density(g.j, g.d, 2.5);
+                check("palette verbs: density nudges merge", g.j.size() == 2);
+                g.j.undo(); g.j.undo();
+                check("palette verbs: undo gives the built-in back exactly",
+                      core::builtin_match(g.d.view().palette) == &core::palettes().front());
+            }
             core::doc::set_palette(f.j, f.d, "No such palette");
             check("verbs: an unknown palette falls back to the default, never junk",
-                  f.d.view().palette == core::palettes().front().name);
+                  f.d.view().palette == core::palettes().front());
         }
     }
 
@@ -638,7 +1042,7 @@ int main() {
         check("render: seven threads complete", core::render(v, 96, 64, b, many));
         check("render: threads change nothing (pixel-identical)", a.px == b.px);
         check("render: image is w x h", a.w == 96 && a.h == 64 && a.px.size() == 96u * 64u);
-        const auto inside = core::pack(core::palette_named(v.palette).inside);
+        const auto inside = core::pack(v.palette.inside);
         // Pixel at the plane's 0 (inside the cardioid) vs a corner (far outside).
         const auto zero = core::to_pixel(v, 0, 0, 96, 64);
         check("render: the cardioid is the inside colour",

@@ -6,7 +6,13 @@
 
 namespace benoit::core {
 
-Rgb colour_at(const View& v, const Palette& pal, double x, double y, int iters) {
+Rgb colour_at(const View& v, const Palette& pal, double x, double y, int iters, const Image* photo) {
+    if (v.family == Family::Ifs) return pal.inside;   // no per-point colour: see render()
+    if (v.trap.on && photo && !photo->empty() && v.family != Family::Newton) {
+        const TrapHit t = escape_trapped(v.family, x, y, v.jr, v.ji, iters, v.trap,
+                                         static_cast<double>(photo->h) / photo->w);
+        return t.hit ? sample(*photo, t.u, t.v) : pal.shade(t.mu);
+    }
     if (v.family == Family::Newton) {
         int root = 0;
         const double n = newton(x, y, iters, root);
@@ -17,7 +23,7 @@ Rgb colour_at(const View& v, const Palette& pal, double x, double y, int iters) 
                 static_cast<std::uint8_t>(std::lround(base.g * k)),
                 static_cast<std::uint8_t>(std::lround(base.b * k))};
     }
-    return pal.shade(escape(v.family, x, y, v.jr, v.ji, iters), 1.0);
+    return pal.shade(escape(v.family, x, y, v.jr, v.ji, iters));
 }
 
 bool render(const View& v, int w, int h, Image& out, const RenderOptions& opt) {
@@ -27,7 +33,18 @@ bool render(const View& v, int w, int h, Image& out, const RenderOptions& opt) {
     out.h = h;
     out.px.assign(static_cast<std::size_t>(w) * h, 0);
 
-    const Palette& pal = palette_named(v.palette);
+    // s006: the IFS is not drawn point by point but by the chaos game.
+    if (v.family == Family::Ifs) {
+        ChaosOptions co;
+        co.threads = opt.threads;
+        co.step    = opt.step;
+        co.cancel  = opt.cancel;
+        co.photo   = opt.photo;
+        co.hits_per_pixel = opt.step > 1 ? 6 : 24;
+        return chaos_game(v.ifs, v.palette, v.cx, v.cy, v.span, w, h, out, co);
+    }
+
+    const Palette& pal = v.palette;
     const int iters = v.iterations();
     const int step = std::max(opt.step, 1);
     const int rows = (h + step - 1) / step;   // sample rows
@@ -46,7 +63,7 @@ bool render(const View& v, int w, int h, Image& out, const RenderOptions& opt) {
                 const int x1 = std::min(x0 + step, w);
                 const double sx = x0 + 0.5 * (x1 - x0);
                 const Pt p = to_plane(v, sx, sy, w, h);
-                const std::uint32_t c = pack(colour_at(v, pal, p.x, p.y, iters));
+                const std::uint32_t c = pack(colour_at(v, pal, p.x, p.y, iters, opt.photo));
                 for (int y = y0; y < y1; ++y)
                     std::fill_n(out.px.begin() + static_cast<std::ptrdiff_t>(y) * w + x0, x1 - x0, c);
             }

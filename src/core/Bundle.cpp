@@ -1,0 +1,261 @@
+#include "core/Bundle.hpp"
+#include "core/Fractal.hpp"
+#include "core/Palette.hpp"
+#include "json.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+namespace fs = std::filesystem;
+
+namespace benoit::core {
+
+namespace {
+std::string hex(Rgb c) {
+    char b[8];
+    std::snprintf(b, sizeof b, "#%02x%02x%02x", c.r, c.g, c.b);
+    return b;
+}
+std::optional<Rgb> unhex(const nlohmann::json& j) {
+    if (!j.is_string()) return std::nullopt;
+    const std::string s = j.get<std::string>();
+    if (s.size() != 7 || s[0] != '#') return std::nullopt;
+    unsigned r = 0, g = 0, b = 0;
+    if (std::sscanf(s.c_str() + 1, "%2x%2x%2x", &r, &g, &b) != 3) return std::nullopt;
+    return Rgb{static_cast<std::uint8_t>(r), static_cast<std::uint8_t>(g), static_cast<std::uint8_t>(b)};
+}
+bool finite_num(const nlohmann::json& j) { return j.is_number() && std::isfinite(j.get<double>()); }
+template <class T>
+void take(const nlohmann::json& o, const char* k, T& out) {
+    if (!o.contains(k)) return;
+    const auto& j = o[k];
+    if constexpr (std::is_same_v<T, bool>) { if (j.is_boolean()) out = j.get<bool>(); }
+    else if constexpr (std::is_same_v<T, std::string>) { if (j.is_string()) out = j.get<std::string>(); }
+    else if constexpr (std::is_same_v<T, int>) { if (j.is_number_integer()) out = j.get<int>(); }
+    else { if (finite_num(j)) out = j.get<double>(); }
+}
+bool palette_ok(const Palette& p) {
+    if (p.stops.size() < 2 || p.stops.size() > kMaxStops || p.stops.front().t != 0.0) return false;
+    for (std::size_t i = 1; i < p.stops.size(); ++i)
+        if (!(p.stops[i].t > p.stops[i - 1].t) || p.stops[i].t >= 1.0) return false;
+    return p.density >= kMinDensity && p.density <= kMaxDensity;
+}
+std::string lower(std::string s) {
+    for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+}  // namespace
+
+std::string encode_view(const View& v) {
+    // ordered_json: the file reads in the order written -- format first.
+    nlohmann::ordered_json j;
+    j["format"]    = kBundleFormat;
+    j["app"]       = "Benoit";
+    j["family"]    = std::string(family_name(v.family));
+    j["cx"] = v.cx;  j["cy"] = v.cy;  j["span"] = v.span;
+    j["jr"] = v.jr;  j["ji"] = v.ji;
+    j["max_iter"]  = v.max_iter;
+    j["auto_iter"] = v.auto_iter;
+    nlohmann::ordered_json p;
+    p["name"] = v.palette.name;
+    p["stops"] = nlohmann::ordered_json::array();
+    for (const auto& s : v.palette.stops) p["stops"].push_back({s.t, hex(s.c)});
+    p["inside"]  = hex(v.palette.inside);
+    p["density"] = v.palette.density;
+    j["palette"] = p;
+    nlohmann::ordered_json t;
+    t["on"] = v.trap.on;  t["photo"] = v.trap.photo;
+    t["x"] = v.trap.x;    t["y"] = v.trap.y;  t["size"] = v.trap.size;
+    j["trap"] = t;
+    nlohmann::ordered_json f;   // s006
+    f["frame_h"] = v.ifs.frame_h;
+    f["colour"]  = v.ifs.colour == Ifs::Colour::Photo ? "photo" : "maps";
+    f["maps"]    = nlohmann::ordered_json::array();
+    for (const auto& m : v.ifs.maps) f["maps"].push_back({m.a, m.b, m.c, m.d, m.e, m.f});
+    j["ifs"] = f;
+    return j.dump(2) + "\n";
+}
+
+std::optional<View> decode_view(const std::string& text, std::string* error) {
+    const auto fail = [&](const std::string& why) -> std::optional<View> {
+        if (error) *error = why;
+        return std::nullopt;
+    };
+    nlohmann::json j;
+    try { j = nlohmann::json::parse(text); } catch (const std::exception&) { return fail("view.json is not valid JSON"); }
+    if (!j.is_object()) return fail("view.json is not a view");
+    int format = 0;
+    take(j, "format", format);
+    if (format < 1) return fail("view.json has no format number");
+    if (format > kBundleFormat) return fail("saved by a newer Benoit (format " + std::to_string(format) + ")");
+
+    View v;
+    std::string fam;
+    take(j, "family", fam);
+    bool known = false;
+    for (auto f : families())
+        if (family_name(f) == fam) { v.family = f; known = true; }
+    if (!known) return fail("unknown family “" + fam + "”");
+    take(j, "cx", v.cx);  take(j, "cy", v.cy);
+    double span = -1;
+    take(j, "span", span);
+    if (!(span > 0)) return fail("the view has no size");
+    v.span = std::clamp(span, kMinSpan, kMaxSpan);
+    take(j, "jr", v.jr);  take(j, "ji", v.ji);
+    take(j, "max_iter", v.max_iter);
+    v.max_iter = std::clamp(v.max_iter, kMinIter, kMaxIter);
+    take(j, "auto_iter", v.auto_iter);
+
+    if (j.contains("palette") && j["palette"].is_object()) {
+        const auto& p = j["palette"];
+        Palette pal;
+        take(p, "name", pal.name);
+        if (p.contains("stops") && p["stops"].is_array())
+            for (const auto& s : p["stops"]) {
+                if (!s.is_array() || s.size() != 2 || !finite_num(s[0])) { pal.stops.clear(); break; }
+                const auto c = unhex(s[1]);
+                if (!c) { pal.stops.clear(); break; }
+                pal.stops.push_back({s[0].get<double>(), *c});
+            }
+        if (p.contains("inside")) { if (auto c = unhex(p["inside"])) pal.inside = *c; }
+        take(p, "density", pal.density);
+        v.palette = palette_ok(pal) ? pal : palette_named(pal.name);
+    }
+    if (j.contains("trap") && j["trap"].is_object()) {
+        const auto& t = j["trap"];
+        take(t, "on", v.trap.on);
+        take(t, "photo", v.trap.photo);
+        take(t, "x", v.trap.x);
+        take(t, "y", v.trap.y);
+        take(t, "size", v.trap.size);
+        v.trap.size = std::clamp(v.trap.size, kMinTrapSize, kMaxTrapSize);
+        if (v.trap.photo.empty()) v.trap.on = false;
+    }
+    if (j.contains("ifs") && j["ifs"].is_object()) {   // s006; absent in s005 files
+        const auto& f = j["ifs"];
+        Ifs s;
+        take(f, "frame_h", s.frame_h);
+        s.frame_h = std::clamp(s.frame_h, kMinFrameH, kMaxFrameH);
+        std::string c = "photo";
+        take(f, "colour", c);
+        s.colour = c == "maps" ? Ifs::Colour::Maps : Ifs::Colour::Photo;
+        if (f.contains("maps") && f["maps"].is_array())
+            for (const auto& m : f["maps"]) {
+                if (!m.is_array() || m.size() != 6) { s.maps.clear(); break; }
+                bool ok = true;
+                for (const auto& x : m) ok = ok && finite_num(x);
+                if (!ok) { s.maps.clear(); break; }
+                s.maps.push_back({m[0].get<double>(), m[1].get<double>(), m[2].get<double>(),
+                                  m[3].get<double>(), m[4].get<double>(), m[5].get<double>()});
+            }
+        // Maps that would not draw (none, too many, one that grows) -> the fern.
+        v.ifs = ifs_ok(s) ? s : ifs_preset("Fern", s.frame_h);
+        v.ifs.colour = s.colour;
+    }
+    return v;
+}
+
+std::string bundle_path(const std::string& chosen) {
+    std::string p = chosen;
+    while (p.size() > 1 && p.back() == '/') p.pop_back();
+    const std::string ext = kBundleExt;
+    if (p.size() >= ext.size() && lower(p.substr(p.size() - ext.size())) == ext) return p;
+    return p + ext;
+}
+
+bool is_bundle(const std::string& dir) {
+    std::error_code ec;
+    return fs::is_regular_file(fs::path(dir) / kViewFile, ec);
+}
+
+std::string bundle_name(const std::string& dir) {
+    fs::path p(dir);
+    if (!p.has_filename()) p = p.parent_path();
+    std::string n = p.filename().string();
+    const std::string ext = kBundleExt;
+    if (n.size() > ext.size() && lower(n.substr(n.size() - ext.size())) == ext) n.resize(n.size() - ext.size());
+    return n;
+}
+
+BundleResult save_bundle(const std::string& dir_in, const View& v) {
+    BundleResult r;
+    r.view = v;
+    const fs::path dir(dir_in);
+    std::error_code ec;
+    if (fs::exists(dir, ec) && !fs::is_directory(dir, ec)) { r.error = "a file is in the way"; return r; }
+    if (fs::is_directory(dir, ec) && !is_bundle(dir_in) && !fs::is_empty(dir, ec)) {
+        r.error = "that folder is not empty and is not a Benoit bundle";
+        return r;
+    }
+    fs::create_directories(dir, ec);
+    if (ec) { r.error = "could not make the folder: " + ec.message(); return r; }
+
+    View disk = v;   // trap.photo as written to view.json
+    if (!v.trap.photo.empty()) {
+        const fs::path src(v.trap.photo);
+        const std::string ext = lower(src.extension().string());
+        const fs::path dst = dir / ("photo" + ext);
+        std::error_code e2;
+        const bool inside = fs::equivalent(src, dst, e2);
+        if (!inside) {
+            if (fs::is_regular_file(src, e2)) {
+                fs::copy_file(src, dst, fs::copy_options::overwrite_existing, e2);
+                if (e2) { r.error = "could not copy the photo: " + e2.message(); return r; }
+            } else {
+                r.note = "the photo " + src.filename().string() + " was missing, so it is not in the bundle";
+            }
+        }
+        if (r.note.empty()) {
+            disk.trap.photo = dst.filename().string();
+            r.view.trap.photo = fs::absolute(dst, e2).lexically_normal().string();
+            // Older photos (another extension) would only confuse a reader.
+            for (const auto& e : fs::directory_iterator(dir, e2)) {
+                const auto name = e.path().filename().string();
+                if (name.rfind("photo.", 0) == 0 && e.path().filename() != dst.filename())
+                    fs::remove(e.path(), e2);
+            }
+        }
+    }
+    const fs::path tmp = dir / (std::string(kViewFile) + ".tmp");
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        if (!f) { r.error = "could not write view.json"; return r; }
+        f << encode_view(disk);
+        f.flush();
+        if (!f) { r.error = "could not write view.json"; fs::remove(tmp, ec); return r; }
+    }
+    fs::rename(tmp, dir / kViewFile, ec);
+    if (ec) { r.error = "could not write view.json: " + ec.message(); fs::remove(tmp, ec); return r; }
+    r.ok = true;
+    return r;
+}
+
+BundleResult load_bundle(const std::string& dir_in) {
+    BundleResult r;
+    const fs::path dir(dir_in);
+    std::ifstream f(dir / kViewFile, std::ios::binary);
+    if (!f) { r.error = "no view.json in that folder -- not a Benoit bundle"; return r; }
+    std::stringstream ss;
+    ss << f.rdbuf();
+    std::string why;
+    auto v = decode_view(ss.str(), &why);
+    if (!v) { r.error = why; return r; }
+    if (!v->trap.photo.empty()) {
+        fs::path p(v->trap.photo);
+        if (p.is_relative()) p = dir / p;
+        std::error_code ec;
+        v->trap.photo = fs::absolute(p, ec).lexically_normal().string();
+        if (!fs::is_regular_file(v->trap.photo, ec))
+            r.note = "the photo " + p.filename().string() + " is missing";
+    }
+    r.view = *v;
+    r.ok = true;
+    return r;
+}
+
+}  // namespace benoit::core

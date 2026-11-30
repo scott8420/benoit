@@ -31,7 +31,8 @@ namespace benoit::core {
 
 // The order is the shader's u_family index (GpuView.cpp) -- append, never
 // reorder.
-enum class Family { Mandelbrot, Julia, BurningShip, Tricorn, Multibrot3, Newton };
+enum class Family { Mandelbrot, Julia, BurningShip, Tricorn, Multibrot3, Newton,
+                    Ifs };   // s006: not escape-time -- the chaos game (core/Ifs), CPU only
 
 inline constexpr double kInside = -1.0;   // escape() result for "never escaped"
 

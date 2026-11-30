@@ -26,6 +26,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -57,12 +58,29 @@ public:
     // leaves), and how long the last full render took.
     void set_on_hover(std::function<void(std::optional<core::Pt>)> f) { m_on_hover = std::move(f); }
     void set_on_rendered(std::function<void(double ms, int w, int h)> f) { m_on_rendered = std::move(f); }
+    // s005: the trap's photo by path (the Shell's Photos cache). Asked on the
+    // UI thread at each request; the job keeps the image alive while it runs.
+    using PhotoSource = std::function<std::shared_ptr<const core::Image>(const std::string&)>;
+    void set_photo_source(PhotoSource f) { m_photo_source = std::move(f); }
+
+    // s006: the COLLAGE EDITOR, while the family is IFS and editing is on.
+    // The maps are drawn as the frame's copies over a faint photo; drag inside
+    // a copy to move it, a corner to scale it, the round handle to turn it --
+    // each drag one step. Keys: Delete removes the selected copy, F flips it,
+    // Insert adds one, Tab picks the next, Esc lets go. The selection is a
+    // view of the window's, not the document's: it is not a step.
+    void set_editing(bool on);
+    bool editing() const { return m_edit; }
+    int  selected_map() const { return m_sel; }
+    void select_map(int i);
+    void set_on_selection(std::function<void()> f) { m_on_selection = std::move(f); }
 
 private:
     struct Job {
         core::View view;
         int        w = 0, h = 0;   // device pixels
         unsigned   gen = 0;
+        std::shared_ptr<const core::Image> photo;   // s005: the trap's, if on and loaded
     };
     struct Done {
         core::Image image;
@@ -93,11 +111,26 @@ private:
     // What the primary-button drag is doing, decided at press by the
     // modifiers: plain = pan (s002), Shift = box in, Ctrl = box out (s003).
     // Not Alt: GNOME may take Alt/Super+drag to move the window.
-    enum class Drag { None, Pan, BoxIn, BoxOut };
+    enum class Drag { None, Pan, BoxIn, BoxOut, MapMove, MapScale, MapTurn };
     Drag   m_drag = Drag::None;
     double m_bx0 = 0, m_by0 = 0, m_bx1 = 0, m_by1 = 0;   // the box, logical px
     void   draw_box(const Cairo::RefPtr<Cairo::Context>& cr);
     bool   cancel_drag();                // Esc mid-drag; true if there was one
+    void   draw_overlays(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h);
+
+    // The collage editor (s006).
+    bool   collage_on() const;           // editing, and the family is IFS
+    void   draw_collage(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h);
+    struct Hit { Drag kind = Drag::None; int map = -1; };
+    Hit    hit_test(double x, double y) const;
+    bool   on_collage_key(guint keyval);
+    bool   m_edit = false;
+    int    m_sel  = -1;
+    core::Map m_map0;                    // the map at press
+    double m_cx0 = 0, m_cy0 = 0;         // its centre at press, logical px
+    double m_px0 = 0, m_py0 = 0;         // the press point
+    std::shared_ptr<const core::Image> m_edit_photo;   // the faint photo being painted
+    std::function<void()> m_on_selection;
 
     // The worker.
     std::mutex              m_mx;
@@ -111,6 +144,7 @@ private:
 
     std::function<void(std::optional<core::Pt>)> m_on_hover;
     std::function<void(double, int, int)>         m_on_rendered;
+    PhotoSource                                   m_photo_source;
 };
 
 }  // namespace benoit

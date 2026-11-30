@@ -3,6 +3,11 @@
 #include "ExplorerView.hpp"
 #include "GpuView.hpp"
 #include "JuliaPreview.hpp"
+#include "PaletteEditor.hpp"
+#include "IfsPanel.hpp"
+#include "PhotoPanel.hpp"
+#include "Photos.hpp"
+#include "core/Collage.hpp"  // s006: auto-fit
 #include "core/View.hpp"     // s002: the document, its journal, the verbs
 #include "core/Drawers.hpp"  // the edge-drawer stone: which one is open
 
@@ -10,7 +15,9 @@
 #include <giomm/menu.h>
 #include <giomm/simpleaction.h>
 
+#include <functional>
 #include <memory>
+#include <vector>
 #include <optional>
 #include <string>
 
@@ -84,8 +91,22 @@ private:
     void on_palette();                           // category: handler: the palette drop-down
     void on_iterations();                        // category: handler: the iterations spin
     void on_auto_iterations();                   // category: handler: the Auto toggle
+    void on_open_photo();                        // category: handler: Ctrl+Shift+O / Photo popover -- the file dialog
+    void use_photo(const std::string& path);     // category: handler: a chosen or dropped picture becomes the trap's photo
+    // s005: saved work, the .benoit bundle. Each takes `then`, run once the
+    // step is done (a save that is cancelled or fails never runs it).
+    void on_new();                               // category: handler: Ctrl+N -- a fresh, untitled view
+    void on_open();                              // category: handler: Ctrl+O -- pick a bundle folder
+    void on_open_recent(const Glib::ustring& path); // category: handler: Open Recent > item
+    void on_save(std::function<void()> then = {});    // category: handler: Ctrl+S
+    void on_save_as(std::function<void()> then = {}); // category: handler: Ctrl+Shift+S
+    void open_bundle(const std::string& dir);    // category: handler: load, reset the journal, remember
+    bool save_bundle_to(const std::string& dir); // category: handler: write, remember
+    void confirm_discard(std::function<void()> then); // category: handler: "Save changes?" when dirty
+    bool on_close_request_shell();               // category: handler: closing with unsaved changes asks
     void on_toggle_gpu();                        // category: handler: View > Draw with the GPU
     void on_toggle_preview();                    // category: handler: View > Julia preview
+    void on_toggle_edit_maps();                  // category: handler: E / Maps popover -- the collage editor
     void on_toggle_left_drawer();                // category: handler: tab / F9 / menu
     void on_toggle_right_drawer();               // category: handler: tab / Shift+F9 / menu
     void on_close_drawers();                     // category: handler: scrim click / Esc
@@ -99,17 +120,33 @@ private:
     void update_undo_ui();                       // category: helper: Undo / Redo say what they would do
     void apply_drawers();                        // category: helper: revealers + scrim from m_drawers
     void refresh_right_drawer();                 // category: helper: the report drawer refreshes on open
+    void refresh_maths();
+    const core::Mask* subject_mask();            // category: helper: the photo's subject (cached), or null                        // category: helper: the left drawer's maths follow the family
     bool focus_is_text() const;                  // category: helper: the keyboard is in a text box
+    bool is_dirty() const;                       // category: helper: the view differs from the one last saved / opened
+    void update_title();                         // category: helper: "• Sea — Benoit"
+    void remember_recent(const std::string& dir);// category: helper: recents list + file + menu
+    void rebuild_recent_menu();                  // category: helper: Open Recent from m_recents
+    void say(const std::string& note);           // category: helper: a note in the readout
 
     // The model. Declaration order matters: the store, then the journal that
     // holds a reference to it, then the canvas that holds both.
     core::Document   m_doc;
     core::DocJournal m_journal{m_doc};
+    Photos           m_photos;        // s005: the trap's pixels, by path (the view holds only the path)
 
     // Titlebar.
     widgets::Button     m_logo_button;   // frameless brand mark; opens About
     widgets::DropDown   m_family;
     widgets::DropDown   m_palette;
+    widgets::MenuButton m_palette_button;      // s004: opens the editor
+    PaletteEditor       m_palette_editor{m_doc, m_journal};
+    widgets::MenuButton m_photo_button;        // s005: opens the photo / trap popover
+    PhotoPanel          m_photo_panel{m_doc, m_journal};
+    widgets::MenuButton m_ifs_button;          // s006: shows while the family is IFS
+    IfsPanel            m_ifs_panel{m_doc, m_journal};
+    std::shared_ptr<const core::Image> m_mask_photo;   // s006: the photo m_mask was found in
+    core::Mask          m_mask;                         // its subject, for auto-fit and the score
     widgets::SpinButton m_iterations;
     widgets::ToggleButton m_auto_iter;   // s003: iterations follow the zoom
     widgets::Button     m_home_button;
@@ -130,10 +167,19 @@ private:
     JuliaPreview        m_preview;            // s004: bottom-right, while hovering the Mandelbrot
     bool                m_use_preview = true; // the menu's "Julia preview" (a preference, not a step)
     Glib::RefPtr<Gio::SimpleAction> m_act_preview;
+    Glib::RefPtr<Gio::SimpleAction> m_act_edit_maps;   // s006: the collage editor (a mode, not a step)
     std::optional<core::Pt> m_hover;
     double              m_render_ms = 0;
     int                 m_render_w = 0, m_render_h = 0;
     std::string         m_said;               // "Undid: Zoom in" -- shown until the next step
+
+    // s005: saved work. m_bundle is the open bundle's folder ("" = untitled);
+    // m_saved the view as it was last saved or opened (dirty = it differs).
+    std::string              m_bundle;
+    core::View               m_saved;
+    std::vector<std::string> m_recents;
+    Glib::RefPtr<Gio::Menu>  m_recent_menu;
+    bool                     m_close_ok = false;   // the user said Discard / saved: close for real
 
     Glib::RefPtr<Gio::Menu>         m_edit_menu;   // Undo / Redo items, re-labelled live
     Glib::RefPtr<Gio::SimpleAction> m_act_undo, m_act_redo;
@@ -146,6 +192,8 @@ private:
     widgets::Revealer   m_left_drawer, m_right_drawer;
     widgets::Box        m_left_panel, m_right_panel;
     widgets::Label      m_right_report;      // refreshed each time it opens
+    widgets::Label      m_maths;             // s006: "The maths" for the family on screen
+    core::Family        m_maths_family = core::Family::Julia;   // what m_maths shows (forces the first fill)
 
     std::unique_ptr<AboutWindow>     m_about;
     std::unique_ptr<ShortcutsDialog> m_shortcuts;

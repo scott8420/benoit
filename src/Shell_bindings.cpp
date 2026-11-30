@@ -1,7 +1,13 @@
 #include "Shell.hpp"
 #include "Log.hpp"
+#include "core/Recents.hpp"
 
+#include <glibmm/miscutils.h>
+#include <glibmm/variant.h>
+
+#include <gtkmm/droptarget.h>
 #include <gtkmm/eventcontrollerkey.h>
+#include <giomm/file.h>
 
 // Shell_bindings.cpp -- BINDINGS. What's wired to what: the win.* actions, the
 // model <-> journal <-> UI hooks, and the window's undo keys. No slot bodies
@@ -15,6 +21,19 @@ void Shell::bind_actions() {  // bindings: actions, model hooks, undo keys
     add_action("shortcuts",     sigc::mem_fun(*this, &Shell::on_shortcuts));
     add_action("quit",          [this]() { close(); });
     add_action("home",          sigc::mem_fun(*this, &Shell::on_home));
+    add_action("open-photo",    sigc::mem_fun(*this, &Shell::on_open_photo));
+    // s005: saved work.
+    add_action("new",           sigc::mem_fun(*this, &Shell::on_new));
+    add_action("open",          sigc::mem_fun(*this, &Shell::on_open));
+    add_action("save",          [this] { on_save(); });
+    add_action("save-as",       [this] { on_save_as(); });
+    add_action_with_parameter("open-recent", Glib::VARIANT_TYPE_STRING,
+        [this](const Glib::VariantBase& v) {
+            on_open_recent(Glib::VariantBase::cast_dynamic<Glib::Variant<Glib::ustring>>(v).get());
+        });
+    signal_close_request().connect(sigc::mem_fun(*this, &Shell::on_close_request_shell), false);
+    m_recents = core::load_recents(Glib::get_user_config_dir() + "/benoit/recent.json");
+    rebuild_recent_menu();
     add_action("toggle-left-drawer",  sigc::mem_fun(*this, &Shell::on_toggle_left_drawer));
     add_action("toggle-right-drawer", sigc::mem_fun(*this, &Shell::on_toggle_right_drawer));
     m_act_preview = add_action_bool("julia-preview", sigc::mem_fun(*this, &Shell::on_toggle_preview), m_use_preview);
@@ -29,6 +48,53 @@ void Shell::bind_actions() {  // bindings: actions, model hooks, undo keys
     m_doc.set_door([this] { return m_journal.open(); });
     m_doc.set_on_change([this] { on_doc_changed(); });
     m_journal.set_on_change([this] { update_undo_ui(); });
+
+    // s005: every renderer gets the trap's pixels from the one cache.
+    const auto photo = [this](const std::string& path) { return m_photos.get(path); };
+    m_explorer.set_photo_source(photo);
+    m_gpu.set_photo_source(photo);
+    m_preview.set_photo_source(photo);
+    m_photo_panel.set_on_open([this] { on_open_photo(); });
+
+    // s006: the collage editor -- on the canvas, driven from the Maps popover too.
+    m_act_edit_maps = add_action_bool("edit-maps", sigc::mem_fun(*this, &Shell::on_toggle_edit_maps), false);
+    m_ifs_panel.set_on_edit([this](bool on) { if (on != m_explorer.editing()) on_toggle_edit_maps(); });
+    m_ifs_panel.set_on_add([this] {
+        if (!m_explorer.editing()) on_toggle_edit_maps();
+        const int i = core::doc::ifs_add_map(m_journal, m_doc);
+        if (i >= 0) m_explorer.select_map(i);
+    });
+    m_ifs_panel.set_on_remove([this] {
+        const int i = m_explorer.selected_map();
+        if (i >= 0 && core::doc::ifs_remove_map(m_journal, m_doc, static_cast<std::size_t>(i)))
+            m_explorer.select_map(std::min(i, static_cast<int>(m_doc.view().ifs.maps.size()) - 1));
+    });
+    m_ifs_panel.set_on_flip([this] {
+        const int i = m_explorer.selected_map();
+        if (i >= 0) core::doc::ifs_flip(m_journal, m_doc, static_cast<std::size_t>(i));
+    });
+    m_ifs_panel.set_on_autofit([this] {
+        const core::Mask* m = subject_mask();
+        if (!m) return;
+        core::doc::ifs_set_maps(m_journal, m_doc, core::auto_fit(*m, m_doc.view().ifs.frame_h), "Auto-fit");
+        m_explorer.select_map(-1);
+    });
+    m_explorer.set_on_selection([this] { sync_controls(); });
+
+    // A picture dropped anywhere on the window: the same as Open photo.
+    auto drop = Gtk::DropTarget::create(Gio::File::get_type(), Gdk::DragAction::COPY);
+    drop->signal_drop().connect([this](const Glib::ValueBase& value, double, double) {
+        if (!G_VALUE_HOLDS(value.gobj(), G_TYPE_FILE)) return false;
+        auto* f = static_cast<GFile*>(g_value_get_object(value.gobj()));
+        if (!f) return false;
+        char* path = g_file_get_path(f);
+        if (!path) return false;
+        const std::string p(path);
+        g_free(path);
+        use_photo(p);
+        return true;
+    }, false);
+    add_controller(drop);
 
     m_explorer.set_on_hover([this](std::optional<core::Pt> p) {
         m_hover = p;
@@ -66,6 +132,11 @@ void Shell::bind_actions() {  // bindings: actions, model hooks, undo keys
                 on_close_drawers();
                 return true;
             }
+            // s006: E toggles the collage editor from anywhere but a text box
+            // (the canvas hears it first when it has the keyboard).
+            if ((keyval == GDK_KEY_e || keyval == GDK_KEY_E) && mods == Gdk::ModifierType{} &&
+                m_doc.view().family == core::Family::Ifs)
+                act = "win.edit-maps";
             if (!act || focus_is_text()) return false;
             if (auto lg = log::get(log::Area::Shell)) lg->info("window key -> {}", act);
             activate_action(act);

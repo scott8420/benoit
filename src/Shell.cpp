@@ -12,6 +12,9 @@ Shell::Shell()
     : m_logo_button("shell.logo_button"),
       m_family("shell.header.family"),
       m_palette("shell.header.palette"),
+      m_palette_button("shell.header.palette_edit"),
+      m_photo_button("shell.header.photo"),
+      m_ifs_button("shell.header.ifs"),
       m_iterations("shell.header.iterations"),
       m_auto_iter("shell.header.auto_iter"),
       m_home_button("shell.header.home"),
@@ -27,7 +30,8 @@ Shell::Shell()
       m_right_drawer("shell.drawers.right"),
       m_left_panel("shell.drawers.left_panel", Gtk::Orientation::VERTICAL, 8),
       m_right_panel("shell.drawers.right_panel", Gtk::Orientation::VERTICAL, 8),
-      m_right_report("shell.drawers.right_report") {
+      m_right_report("shell.drawers.right_report"),
+      m_maths("shell.drawers.maths") {
     set_name("shell.window");
 }
 
@@ -41,6 +45,7 @@ void Shell::build_ui() {
         core::Document::Loading load(m_doc);
         m_doc.put(core::Document::kView, core::View{});
     }
+    m_saved = m_doc.view();   // s005: an untitled, untouched view is nothing to lose
     build_shell();     // zone
     bind_actions();    // bindings
     on_doc_changed();  // paint once from the model

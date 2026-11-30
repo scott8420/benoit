@@ -24,6 +24,9 @@
 //     into one step each (merge keys "zoom", "pan", "iter");
 //   * a no-op (zoom already at the limit, the same palette) is not a step.
 #include "core/Fractal.hpp"
+#include "core/Ifs.hpp"
+#include "core/Palette.hpp"
+#include "core/Trap.hpp"
 #include "core/Undo.hpp"
 
 #include <functional>
@@ -50,7 +53,9 @@ struct View {
     double      ji       = 0.156;
     int         max_iter = 256;      // the override, used when !auto_iter
     bool        auto_iter = true;    // s003: iterations rise with magnification
-    std::string palette  = "Ember";
+    Palette     palette  = palettes().front();   // s004: the palette itself, editable
+    Trap        trap;                            // s005: the photo orbit trap (trap.photo is THE photo)
+    Ifs         ifs = ifs_preset("Fern", 1.0);   // s006: the maps the IFS family draws
     bool operator==(const View&) const = default;
 
     double magnification() const { return 3.0 / span; }
@@ -150,7 +155,43 @@ bool zoom_to_box(DocJournal& j, Document& d, double x0, double y0, double x1, do
 bool set_iterations(DocJournal& j, Document& d, int n);
 // Auto iterations on / off. Turning auto off keeps the count you were seeing.
 bool set_auto_iterations(DocJournal& j, Document& d, bool on);
+// A built-in palette, by name (unknown -> the default). Replaces any edits.
 bool set_palette(DocJournal& j, Document& d, const std::string& name);
+// s005 -- the orbit trap. set_photo turns the trap on with that photo (the
+// first photo is also placed on the view, as trap_here does);
+// size nudges merge ("trapsize"); trap_here centres it on the view and
+// sizes it to a third of the window's height.
+// aspect (photo h / w, 0 = unknown) reshapes the IFS frame to the photo (s006).
+bool set_photo(DocJournal& j, Document& d, const std::string& path, double aspect = 0);
+bool trap_on(DocJournal& j, Document& d, bool on);
+bool trap_size(DocJournal& j, Document& d, double size);
+bool trap_here(DocJournal& j, Document& d);
+// s006 -- the IFS maps. A preset replaces them all (keeping the frame); add
+// returns the new map's index (-1 at kMaxMaps); remove never leaves none;
+// set refuses a map that does not shrink, and merges per map ("map<i>"), so
+// one drag of the collage editor is one step.
+bool ifs_preset(DocJournal& j, Document& d, const std::string& name);
+int  ifs_add_map(DocJournal& j, Document& d);
+bool ifs_remove_map(DocJournal& j, Document& d, std::size_t i);
+bool ifs_set_map(DocJournal& j, Document& d, std::size_t i, const Map& m, const std::string& label);
+bool ifs_colour(DocJournal& j, Document& d, Ifs::Colour c);
+bool ifs_flip(DocJournal& j, Document& d, std::size_t i);
+// s006: all the maps at once (Auto-fit); refused if they would not draw.
+bool ifs_set_maps(DocJournal& j, Document& d, const std::vector<Map>& maps, const std::string& label);
+// s006 ship 2: a drag of the collage editor is ONE step, like a pan: begin
+// (with what it does: "Move map", "Scale map", "Turn map"), any number of
+// ifs_set_map, end; cancel puts the map back and keeps nothing.
+void map_drag_begin(DocJournal& j, const std::string& label);
+bool map_drag_end(DocJournal& j);
+void map_drag_cancel(DocJournal& j);
+// s004 -- the palette editor's verbs. Slider drags and nudges merge per
+// stop / per field; a colour picked is one step.
+bool palette_add_stop(DocJournal& j, Document& d);
+bool palette_remove_stop(DocJournal& j, Document& d, std::size_t i);
+bool palette_move_stop(DocJournal& j, Document& d, std::size_t i, double t);
+bool palette_stop_colour(DocJournal& j, Document& d, std::size_t i, Rgb c);
+bool palette_density(DocJournal& j, Document& d, double density);
+bool palette_inside(DocJournal& j, Document& d, Rgb c);
 // Back to this family's home framing.
 bool home(DocJournal& j, Document& d);
 

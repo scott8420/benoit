@@ -107,6 +107,17 @@ const std::vector<ShortcutSpec>& shortcut_registry() {
     // Deliberately small -- a seed proves the SHAPE, not a product's key set. It
     // carries one doc-only row so that half of the paradigm is exercised too.
     static const std::vector<ShortcutSpec> kReg = {
+        // ── Collage (s006) ────────────────────────────────────────────────────
+        // The IFS collage editor, on the canvas. Doc-only: the canvas hears them.
+        {"Collage", "", {}, "E", "Edit the collage (the IFS's copies over the photo) -- on / off"},
+        {"Collage", "", {}, "Drag a copy", "Move it (one undo step per drag)"},
+        {"Collage", "", {}, "Drag a corner", "Scale the selected copy"},
+        {"Collage", "", {}, "Drag the round handle", "Turn the selected copy"},
+        {"Collage", "", {}, "Insert", "Add a copy"},
+        {"Collage", "", {}, "Delete", "Remove the selected copy"},
+        {"Collage", "", {}, "F", "Flip (mirror) the selected copy"},
+        {"Collage", "", {}, "Tab", "Select the next copy"},
+
         // ── Diagnostics ───────────────────────────────────────────────────────
         {"Diagnostics", "win.dump-registry", {"<Ctrl>d"}, "",
          "Dump the widget registry to the log"},
@@ -139,11 +150,22 @@ const std::vector<ShortcutSpec>& shortcut_registry() {
         {"Explore", "", {}, "+  /  \u2212", "Zoom in / out about the centre (canvas focused)"},
         {"Explore", "", {}, "Home", "Home (canvas focused)"},
 
+        // ── File (s005) ───────────────────────────────────────────────────────
+        // Saved work is a .benoit FOLDER: view.json + a copy of the photo.
+        {"File", "win.new",     {"<Ctrl>n"},        "", "New -- an untitled view (asks first if there are unsaved changes)"},
+        {"File", "win.open",    {"<Ctrl>o"},        "", "Open a .benoit bundle"},
+        {"File", "win.save",    {"<Ctrl>s"},        "", "Save"},
+        {"File", "win.save-as", {"<Ctrl><Shift>s"}, "", "Save as a new .benoit bundle"},
+
         // ── General ───────────────────────────────────────────────────────────
         {"General", "win.shortcuts",     {"<Ctrl>question", "<Ctrl>slash"}, "",
          "Keyboard shortcuts (this window)"},
         {"General", "win.about",         {"F1"}, "", "About Benoit"},
         {"General", "win.quit",          {"<Ctrl>q"}, "", "Quit"},
+
+        // ── Photo (s005) ──────────────────────────────────────────────────────
+        {"Photo", "win.open-photo", {"<Ctrl><Shift>o"}, "", "Open a photo to weave in (the orbit trap)"},
+        {"Photo", "", {}, "Drop a picture", "Drop an image file on the window: the same as Open photo"},
     };
     return kReg;
 }

@@ -58,6 +58,9 @@ void JuliaPreview::draw_cpu(const Cairo::RefPtr<Cairo::Context>& cr, int w, int 
     // this function returns, when it composites the frame.
     core::RenderOptions opt;
     opt.threads = 1;   // a few ms; the UI thread is fine
+    std::shared_ptr<const core::Image> photo;
+    if (m_view.trap.on && m_photo_source) photo = m_photo_source(m_view.trap.photo);
+    opt.photo = photo.get();
     core::render(m_view, w, h, m_img, opt);
     auto surf = Cairo::ImageSurface::create(reinterpret_cast<unsigned char*>(m_img.px.data()),
                                             Cairo::Surface::Format::RGB24, m_img.w, m_img.h, m_img.w * 4);
