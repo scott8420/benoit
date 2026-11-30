@@ -1193,6 +1193,79 @@ int main() {
     }
 
     {
+        std::cout << "\n-- s011: smooth video --\n";
+        core::Image big; big.w = 4; big.h = 2;
+        big.px = {core::pack({0, 0, 0}), core::pack({255, 255, 255}), core::pack({10, 20, 30}), core::pack({10, 20, 30}),
+                  core::pack({255, 255, 255}), core::pack({0, 0, 0}), core::pack({10, 20, 30}), core::pack({14, 24, 34})};
+        const core::Image small = core::downsampled(big, 2);
+        check("smoothing: the samples are averaged", small.w == 2 && small.h == 1 &&
+              small.px[0] == core::pack({128, 128, 128}) && small.px[1] == core::pack({11, 21, 31}));
+        // The Seahorse valley's filaments: finer than a pixel.
+        core::View v; v.cx = -0.7453; v.cy = 0.1127; v.span = 0.006;
+        const auto luma = [](std::uint32_t p) { return 0.299 * ((p >> 16) & 255) + 0.587 * ((p >> 8) & 255) + 0.114 * (p & 255); };
+        const auto grain = [&](const core::Image& im) {   // how much a pixel differs from its neighbours
+            double g = 0;
+            for (int y = 1; y + 1 < im.h; ++y)
+                for (int x = 1; x + 1 < im.w; ++x)
+                    g += std::fabs(luma(im.at(x, y)) - 0.25 * (luma(im.at(x - 1, y)) + luma(im.at(x + 1, y)) +
+                                                           luma(im.at(x, y - 1)) + luma(im.at(x, y + 1))));
+            return g / ((im.w - 2) * (im.h - 2));
+        };
+        const auto flicker = [](const core::Image& a, const core::Image& b) { return core::image_difference(a, b); };
+        core::ExportOptions eo; eo.w = 320; eo.h = 240; eo.threads = 3;
+        core::View v2 = v; v2.span *= 0.995;   // the next frame of a slow zoom
+        core::Image a1, b1, a3, b3;
+        core::export_image(v, eo, a1); core::export_image(v2, eo, b1);
+        eo.supersample = 3;
+        core::export_image(v, eo, a3); core::export_image(v2, eo, b3);
+        const double g1 = grain(a1), g3 = grain(a3), f1 = flicker(a1, b1), f3 = flicker(a3, b3);
+        check("smoothing: 3 x 3 samples take the grain out of the edge", g3 < 0.7 * g1,
+              std::to_string(g1) + " -> " + std::to_string(g3));
+        check("smoothing: and the frame-to-frame shimmer", f3 < 0.8 * f1, std::to_string(f1) + " -> " + std::to_string(f3));
+        check("smoothing: the picture is the same picture", core::image_difference(a1, a3) < 20.0,
+              std::to_string(core::image_difference(a1, a3)));
+        core::View iv; iv.family = core::Family::Ifs;
+        check("smoothing: the IFS limit counts the samples",
+              core::export_refusal(iv, 3000, 2000, 1).empty() && !core::export_refusal(iv, 3000, 2000, 3).empty());
+
+        core::View fv;
+        fv.track.keys = {{-0.6, 0, 3, 0, 0}, {-0.745, 0.11, 3e-3, 0, 0}, {-0.1, 0.9, 0.1, 0, 0}};
+        const core::View st = core::flight_steady(fv);
+        bool same = true;
+        for (int k = 0; k <= 20; ++k)
+            same = same && core::track_view(st, core::track_seconds(st.track) * k / 20).iterations() == st.max_iter;
+        check("flight: one iteration count, the deepest key's, for every frame",
+              !st.auto_iter && st.max_iter == core::auto_iterations(3e-3) && same);
+        fv.auto_iter = false; fv.max_iter = 777;
+        check("flight: a fixed count stays fixed", core::flight_steady(fv).max_iter == 777);
+    }
+
+    {
+        std::cout << "\n-- s012: video size --\n";
+        const auto has = [](const std::vector<std::string>& v, std::initializer_list<const char*> seq) {
+            std::vector<std::string> want(seq.begin(), seq.end());
+            return std::search(v.begin(), v.end(), want.begin(), want.end()) != v.end();
+        };
+        using Q = core::VideoQuality;
+        const auto x = core::video_encode_args("libx264", 1920, 1080, 30);
+        check("video: libx264 is H.264, CRF 24, preset slow", core::is_h264("libx264") &&
+              has(x, {"-c:v", "libx264"}) && has(x, {"-crf", "24"}) && has(x, {"-preset", "slow"}));
+        check("video: yuv420p and faststart (plays anywhere, starts at once)",
+              has(x, {"-pix_fmt", "yuv420p"}) && has(x, {"-movflags", "+faststart"}));
+        check("video: small / high quality move the CRF",
+              has(core::video_encode_args("libx264", 1920, 1080, 30, Q::Small), {"-crf", "28"}) &&
+              has(core::video_encode_args("libx264", 1920, 1080, 30, Q::High), {"-crf", "20"}));
+        const auto o = core::video_encode_args("libopenh264", 1920, 1080, 30);
+        check("video: openh264 gets a bitrate from the size", core::is_h264("libopenh264") && has(o, {"-b:v", "15552k"}));
+        check("video: mpeg4 and VP9 are not H.264; WebM has no faststart",
+              !core::is_h264("mpeg4") && !core::is_h264("libvpx-vp9") &&
+              !has(core::video_encode_args("libvpx-vp9", 1280, 720, 30), {"-movflags", "+faststart"}));
+        const double mb = core::video_megabytes("libx264", 1920, 1080, 30, 60);
+        check("video: a minute of 1080p, balanced, is about 100 MB", mb > 80 && mb < 150);
+        check("video: a small file is smaller", core::video_megabytes("libx264", 1920, 1080, 30, 60, Q::Small) < mb);
+    }
+
+    {
         std::cout << "\n-- s005: the .benoit bundle --\n";
         namespace fs = std::filesystem;
         using core::View;

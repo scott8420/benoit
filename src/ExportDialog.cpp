@@ -23,7 +23,14 @@
 namespace benoit {
 
 namespace {
-constexpr int kPresets[] = {1, 2, 4, 8};   // times the window; then "Custom"
+// A size preset: a fixed size (w x h), or `times` the window. Then "Custom".
+struct Preset { const char* name; int w, h, times; };
+constexpr Preset kPicturePresets[] = {
+    {"The window", 0, 0, 1}, {"2 x the window", 0, 0, 2}, {"4 x the window", 0, 0, 4}, {"8 x the window", 0, 0, 8}};
+// s012: video sizes are 16:9.
+constexpr Preset kFlightPresets[] = {
+    {"720p HD (1280 × 720)", 1280, 720, 0}, {"1080p Full HD (1920 × 1080)", 1920, 1080, 0},
+    {"4K UHD (3840 × 2160)", 3840, 2160, 0}, {"The window", 0, 0, 1}};
 std::string ext_of(const std::string& fmt) { return fmt == "jpeg" ? ".jpg" : fmt == "tiff" ? ".tiff" : ".png"; }
 std::string label_of(const std::string& fmt) { return fmt == "jpeg" ? "JPEG" : fmt == "tiff" ? "TIFF" : "PNG"; }
 std::string video_ext(const std::string& enc) { return enc == "libvpx-vp9" ? ".webm" : ".mp4"; }
@@ -50,6 +57,8 @@ ExportDialog::ExportDialog(Gtk::Window& parent)
       m_w("shell.export.w"), m_h("shell.export.h"),
       m_format("shell.export.format"),
       m_fps("shell.export.fps"),
+      m_smooth("shell.export.smooth"),
+      m_quality("shell.export.quality"),
       m_info("shell.export.info"),
       m_cancel("shell.export.cancel"), m_go("shell.export.go") {
     set_name("shell.export");
@@ -67,8 +76,6 @@ ExportDialog::ExportDialog(Gtk::Window& parent)
     m_page.set_size_request(400, -1);
 
     // Size.
-    auto sizes = Gtk::StringList::create({"The window", "2 x the window", "4 x the window", "8 x the window", "Custom"});
-    m_preset.set_model(sizes);
     m_preset.property_selected().signal_changed().connect([this] {
         if (!m_syncing) set_size_preset(static_cast<int>(m_preset.get_selected()));
     });
@@ -96,7 +103,7 @@ ExportDialog::ExportDialog(Gtk::Window& parent)
     px->add_css_class("dim-label");
     srow->append(*px);
     m_page.append(*srow);
-    m_keep.set_label("Keep the window's shape");
+    m_keep.set_label("Keep the shape");
     m_keep.set_active(true);
     m_keep.set_margin_start(8 + 8 * 8);
     m_keep.signal_toggled().connect([this] { on_width(); });
@@ -113,7 +120,10 @@ ExportDialog::ExportDialog(Gtk::Window& parent)
     m_format.set_hexpand(true);
     frow->append(m_format);
     m_page.append(*frow);
-    m_format.property_selected().signal_changed().connect([this] { if (!m_syncing) update_info(); });
+    m_format.property_selected().signal_changed().connect([this] {
+        if (m_quality_row) m_quality_row->set_visible(m_req.flight && format_key() == "video");
+        if (!m_syncing) update_info();
+    });
 
     // s010: frames a second, for a flight.
     m_fps.set_model(Gtk::StringList::create({"24 frames a second", "30 frames a second", "60 frames a second"}));
@@ -124,6 +134,27 @@ ExportDialog::ExportDialog(Gtk::Window& parent)
     m_fps.set_hexpand(true);
     m_fps_row->append(m_fps);
     m_page.append(*m_fps_row);
+
+    // s012: video quality -- the file's size.
+    m_quality.set_model(Gtk::StringList::create({"Small file", "Balanced", "High quality"}));
+    m_quality.set_selected(1);
+    m_quality.property_selected().signal_changed().connect([this] { if (!m_syncing) update_info(); });
+    m_quality_row = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
+    m_quality_row->append(*caption("Quality"));
+    m_quality.set_hexpand(true);
+    m_quality_row->append(m_quality);
+    m_page.append(*m_quality_row);
+
+    // s011: samples per pixel. One sample per pixel makes thin filaments
+    // grainy, and in a movie the grain crawls from frame to frame.
+    m_smooth.set_model(Gtk::StringList::create({"Off (1 sample)", "2 × 2 samples", "3 × 3 samples", "4 × 4 samples"}));
+    m_smooth.set_selected(2);
+    m_smooth.property_selected().signal_changed().connect([this] { if (!m_syncing) update_info(); });
+    auto smrow = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
+    smrow->append(*caption("Smoothing"));
+    m_smooth.set_hexpand(true);
+    smrow->append(m_smooth);
+    m_page.append(*smrow);
 
     m_info.set_xalign(0.0f);
     m_info.set_wrap(true);
@@ -189,14 +220,24 @@ void ExportDialog::open(ExportRequest r) {
     }
     set_title(m_req.flight ? "Export the flight" : "Export");
     m_fps_row->set_visible(m_req.flight);
+    m_quality_row->set_visible(m_req.flight && !m_encoder.empty());
     running(false);
     m_syncing = true;
     m_format.set_model(Gtk::StringList::create(names));
     m_format.set_selected(0);
-    // A picture: 2 x (worth keeping, still quick). A flight: the window (many frames).
-    m_preset.set_selected(m_req.flight ? 0 : 1);
+    {
+        std::vector<Glib::ustring> sizes;
+        for (const auto& p : presets()) sizes.push_back(p.name);
+        sizes.push_back("Custom");
+        m_preset.set_model(Gtk::StringList::create(sizes));
+    }
+    // A picture: 2 x (worth keeping, still quick). A flight: 1080p, 16:9 (s012).
+    const int first = 1;
+    m_preset.set_selected(first);
+    // s011: a flight wants 3 x 3 (the shimmer goes); a picture 2 x 2.
+    m_smooth.set_selected(m_req.flight ? 2 : 1);
     m_syncing = false;
-    set_size_preset(m_req.flight ? 0 : 1);
+    set_size_preset(first);
     present();
 }
 
@@ -221,11 +262,21 @@ void ExportDialog::find_encoder() {
         if (out.find(std::string(" ") + e + " ") != std::string::npos) { m_encoder = e; break; }
 }
 
+std::span<const ExportDialog::PresetRef> ExportDialog::presets() const {
+    static const auto pic = [] { std::vector<PresetRef> v; for (auto& p : kPicturePresets) v.push_back({p.name, p.w, p.h, p.times}); return v; }();
+    static const auto fly = [] { std::vector<PresetRef> v; for (auto& p : kFlightPresets) v.push_back({p.name, p.w, p.h, p.times}); return v; }();
+    return m_req.flight ? std::span<const PresetRef>(fly) : std::span<const PresetRef>(pic);
+}
+
 void ExportDialog::set_size_preset(int k) {
-    if (k < 0 || k >= static_cast<int>(std::size(kPresets))) return;   // Custom: leave the numbers
+    const auto ps = presets();
+    if (k < 0 || k >= static_cast<int>(ps.size())) return;   // Custom: leave the numbers
+    const auto& p = ps[static_cast<std::size_t>(k)];
+    const int w = p.times ? m_req.win_w * p.times : p.w, h = p.times ? m_req.win_h * p.times : p.h;
+    m_aspect = static_cast<double>(w) / std::max(h, 1);   // "Keep the shape" keeps this one
     m_syncing = true;
-    m_w.set_value(m_req.win_w * kPresets[k]);
-    m_h.set_value(m_req.win_h * kPresets[k]);
+    m_w.set_value(w);
+    m_h.set_value(h);
     m_syncing = false;
     update_info();
 }
@@ -234,8 +285,8 @@ void ExportDialog::on_width() {
     if (m_syncing) return;
     m_syncing = true;
     if (m_keep.get_active())
-        m_h.set_value(std::round(m_w.get_value() * m_req.win_h / std::max(m_req.win_w, 1)));
-    m_preset.set_selected(static_cast<guint>(std::size(kPresets)));   // Custom
+        m_h.set_value(std::round(m_w.get_value() / m_aspect));
+    m_preset.set_selected(static_cast<guint>(presets().size()));   // Custom
     m_syncing = false;
     update_info();
 }
@@ -244,15 +295,26 @@ void ExportDialog::on_height() {
     if (m_syncing) return;
     m_syncing = true;
     if (m_keep.get_active())
-        m_w.set_value(std::round(m_h.get_value() * m_req.win_w / std::max(m_req.win_h, 1)));
-    m_preset.set_selected(static_cast<guint>(std::size(kPresets)));
+        m_w.set_value(std::round(m_h.get_value() * m_aspect));
+    m_preset.set_selected(static_cast<guint>(presets().size()));
     m_syncing = false;
     update_info();
 }
 
+core::VideoQuality ExportDialog::quality() const {
+    return static_cast<core::VideoQuality>(std::min<guint>(m_quality.get_selected(), 2));
+}
+
+int ExportDialog::supersample() const {
+    return 1 + static_cast<int>(std::min<guint>(m_smooth.get_selected(), core::kMaxSupersample - 1));
+}
+
 void ExportDialog::update_info() {
     const int w = static_cast<int>(m_w.get_value()), h = static_cast<int>(m_h.get_value());
-    const std::string no = core::export_refusal(m_req.view, w, h);
+    const int ss = supersample();
+    const std::string no = core::export_refusal(m_req.view, w, h, ss);
+    const std::string cost = ss > 1 ? std::format(" Smoothing renders {} samples a pixel ({}× the work).", ss * ss, ss * ss)
+                                    : std::string(" No smoothing: fine detail may shimmer.");
     m_go.set_sensitive(no.empty() && !m_running);
     if (!no.empty()) { m_info.set_text("Too big: " + no + "."); return; }
     if (m_req.flight) {
@@ -261,9 +323,18 @@ void ExportDialog::update_info() {
         const int n = std::max(1, static_cast<int>(std::ceil(T * fps)));
         std::string s = std::format("{} frames ({:.0f} s at {} a second), {:.1f} megapixels each.", n, T, fps,
                                     static_cast<double>(w) * h / 1e6);
-        if (format_key() == "video") s += " Encoded by ffmpeg (" + m_encoder + ").";
+        if (format_key() == "video") {
+            if (core::is_h264(m_encoder))
+                s += std::format(" H.264 by ffmpeg ({}), roughly {:.0f} MB.", m_encoder,
+                                 core::video_megabytes(m_encoder, w, h, fps, T, quality()));
+            else
+                s += " Encoded by ffmpeg (" + m_encoder + ") -- not H.264: this ffmpeg has no H.264 encoder "
+                     "(libx264 or libopenh264), so the file is bigger.";
+        }
         else if (m_encoder.empty()) s += " No video: ffmpeg was not found, so the frames go in a folder.";
         if (m_req.view.blend.on && m_req.photo) s += " The blend is laid over each.";
+        s += cost;
+        if (m_req.view.auto_iter) s += " Iterations are held steady for the whole flight.";
         m_info.set_text(s);
         return;
     }
@@ -271,6 +342,7 @@ void ExportDialog::update_info() {
     std::string s = std::format("{:.1f} megapixels, about {:.0f} MB in memory while it renders.", mp, mp * 3);
     if (m_req.view.blend.on && m_req.photo) s += " The blend is laid over it.";
     if (m_req.view.family == core::Family::Ifs) s += " The IFS is drawn in one piece.";
+    s += cost;
     m_info.set_text(s);
 }
 
@@ -312,7 +384,9 @@ void ExportDialog::running(bool on) {
     m_cancel.set_label(on ? "Cancel" : "Close");
     for (Gtk::Widget* w : {static_cast<Gtk::Widget*>(&m_preset), static_cast<Gtk::Widget*>(&m_w),
                            static_cast<Gtk::Widget*>(&m_h), static_cast<Gtk::Widget*>(&m_keep),
-                           static_cast<Gtk::Widget*>(&m_format), static_cast<Gtk::Widget*>(&m_fps)})
+                           static_cast<Gtk::Widget*>(&m_format), static_cast<Gtk::Widget*>(&m_fps),
+                           static_cast<Gtk::Widget*>(&m_smooth),
+                           static_cast<Gtk::Widget*>(&m_quality)})
         w->set_sensitive(!on);
     if (!on) update_info();
     else m_go.set_sensitive(false);
@@ -335,10 +409,11 @@ void ExportDialog::start(const std::string& path) {
     m_bar.set_text("Rendering…");
     m_info.set_text(std::format("{} × {} to {}", w, h, std::filesystem::path(path).filename().string()));
     if (m_thread.joinable()) m_thread.join();
-    m_thread = std::jthread([this, pix, path, fmt, w, h, req = m_req] {
+    m_thread = std::jthread([this, pix, path, fmt, w, h, ss = supersample(), req = m_req] {
         const auto t0 = std::chrono::steady_clock::now();
         core::ExportOptions eo;
         eo.w = w; eo.h = h;
+        eo.supersample = ss;
         eo.cancel = &m_stop;
         eo.photo = req.photo.get();
         eo.mask = req.mask.empty() ? nullptr : &req.mask;
@@ -420,29 +495,29 @@ void ExportDialog::start_flight(const std::string& path) {
     m_bar.set_fraction(0);
     m_info.set_text(std::format("{} frames, {} × {}, to {}", n, w, h, std::filesystem::path(path).filename().string()));
     if (m_thread.joinable()) m_thread.join();
-    m_thread = std::jthread([this, path, video, w, h, fps, n, req = m_req, ffmpeg = m_ffmpeg, enc = m_encoder] {
+    m_thread = std::jthread([this, path, video, w, h, fps, n, ss = supersample(), q = quality(), req = m_req, ffmpeg = m_ffmpeg, enc = m_encoder] {
         const auto t0 = std::chrono::steady_clock::now();
         const std::string name = std::filesystem::path(path).filename().string();
         std::string msg;
         FILE* pipe = nullptr;
         if (video) {
             std::string cmd = shell_quote(ffmpeg) + " -y -loglevel error -f rawvideo -pix_fmt rgb24 -s " +
-                              std::to_string(w) + "x" + std::to_string(h) + " -r " + std::to_string(fps) +
-                              " -i - -c:v " + enc + " -pix_fmt yuv420p";
-            if (enc == "libx264") cmd += " -crf 18 -preset medium";
-            else if (enc == "libvpx-vp9") cmd += " -crf 30 -b:v 0";
-            else cmd += " -q:v 3";
+                              std::to_string(w) + "x" + std::to_string(h) + " -r " + std::to_string(fps) + " -i -";
+            for (const auto& a : core::video_encode_args(enc, w, h, fps, q)) cmd += " " + shell_quote(a);
             cmd += " " + shell_quote(path);
             pipe = popen(cmd.c_str(), "w");
             if (!pipe) msg = "Could not start ffmpeg.";
         }
         std::vector<guint8> rgb(static_cast<std::size_t>(w) * h * 3);
         bool ok = msg.empty();
+        // s011: one iteration count for every frame, so detail does not pop.
+        const core::View steady = core::flight_steady(req.view);
         for (int i = 0; ok && i < n; ++i) {
             if (m_stop) { ok = false; break; }
-            const core::View fv = core::track_view(req.view, static_cast<double>(i) / fps);
+            const core::View fv = core::track_view(steady, static_cast<double>(i) / fps);
             core::ExportOptions eo;
             eo.w = w; eo.h = h;
+            eo.supersample = ss;
             eo.cancel = &m_stop;
             eo.photo = req.photo.get();
             eo.mask = req.mask.empty() ? nullptr : &req.mask;

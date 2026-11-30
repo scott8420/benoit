@@ -7,7 +7,7 @@ fractal-decode rebuild, masking where the fractal takes over.
 
 Named for Benoit Mandelbrot. gtkmm 4 / C++23, started from the Cairn seed.
 
-**Status:** s010 -- the explorer: Mandelbrot, Julia, Burning Ship, Tricorn,
+**Status:** s012 -- the explorer: Mandelbrot, Julia, Burning Ship, Tricorn,
 Multibrot³ and Newton, drawn live on the GPU (the CPU past single
 precision). Drag to pan, scroll to zoom, Shift/Ctrl+drag a box to zoom in/out,
 hover the Mandelbrot to preview its Julia sets, right-click to open one, edit
@@ -24,7 +24,9 @@ keeps its likeness while the rest dissolves. s009: File > Export (Ctrl+E)
 renders the view at any size -- tiled, with progress and Cancel -- to PNG,
 TIFF or JPEG. s010: Space flies the camera around the fractal -- a random
 tour of the edge, in, out and about, or keys you set with K -- and the
-flight exports as a video (with ffmpeg) or frames.
+flight exports as a video (with ffmpeg) or frames. s011: exports are
+smoothed (several samples a pixel), so flight movies no longer shimmer.
+s012: flights export as 16:9 H.264 (720p, 1080p or 4K) at a chosen quality.
 
 ## Build
 

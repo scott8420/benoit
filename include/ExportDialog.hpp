@@ -8,6 +8,7 @@
 // Not a step: exporting changes nothing in the document. One instance, owned
 // by the Shell like the About window; closing it cancels a running export.
 #include "core/Blend.hpp"
+#include "core/Export.hpp"
 #include "core/Image.hpp"
 #include "core/View.hpp"
 #include "widgets/Widgets.hpp"
@@ -22,6 +23,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>
@@ -48,9 +50,13 @@ public:
 
 private:
     void set_size_preset(int k);
+    struct PresetRef { const char* name; int w, h, times; };
+    std::span<const PresetRef> presets() const;   // s012: pictures (x the window) or flights (16:9)
     void on_width();
     void on_height();
     void update_info();
+    int  supersample() const;
+    core::VideoQuality quality() const;   // s012             // s011: 1..4 from the Smoothing list
     void choose_file();
     void start(const std::string& path);
     void stop();
@@ -68,6 +74,9 @@ private:
     Gtk::CheckButton  m_keep;
     widgets::DropDown m_format;
     widgets::DropDown m_fps;
+    widgets::DropDown m_smooth;           // s011: samples per pixel
+    widgets::DropDown m_quality;          // s012: video size / quality
+    Gtk::Box*         m_quality_row = nullptr;
     Gtk::Box*         m_fps_row = nullptr;
     widgets::Label    m_info;
     Gtk::ProgressBar  m_bar;
@@ -78,6 +87,7 @@ private:
     std::string       m_encoder;          // libx264, libopenh264, libvpx-vp9 or mpeg4 ("" = none found)
     bool              m_encoder_checked = false;
     bool              m_syncing = false;
+    double            m_aspect = 16.0 / 9.0;   // s012: the shape "Keep the shape" holds
 
     // The run.
     std::jthread              m_thread;
