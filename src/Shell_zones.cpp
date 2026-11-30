@@ -284,6 +284,7 @@ Glib::RefPtr<Gio::Menu> Shell::build_menu() {  // zone: hamburger model
     file->append_submenu("Open Recent", m_recent_menu);
     file->append("Save", "win.save");
     file->append("Save As…", "win.save-as");
+    file->append("Export…", "win.export");
     file->append("Open Photo…", "win.open-photo");
     menu->append_section(file);
 

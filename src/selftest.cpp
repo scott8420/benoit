@@ -21,6 +21,7 @@
 #include "core/View.hpp"
 #include "core/Recents.hpp"
 #include "core/Shortcuts.hpp"
+#include "core/Export.hpp"
 #include "core/Stones.hpp"
 #include "core/Undo.hpp"
 #include "core/TextMap.hpp"
@@ -1028,6 +1029,92 @@ int main() {
             check("clear: the strokes go, the blend stays", d.view().blend.strokes.empty() && d.view().blend.on);
             j.undo(); j.undo(); j.undo();
             check("blend verbs: undo walks back to the start", d.view() == core::View{});
+        }
+    }
+
+    {
+        std::cout << "\n-- s009: export --\n";
+        const auto same_share = [](const core::Image& a, const core::Image& b) {
+            if (a.w != b.w || a.h != b.h || a.px.empty()) return 0.0;
+            std::size_t n = 0;
+            for (std::size_t i = 0; i < a.px.size(); ++i) n += a.px[i] == b.px[i];
+            return static_cast<double>(n) / a.px.size();
+        };
+        core::View v;   // the Seahorse valley, a little in: auto iterations are not 256
+        v.cx = -0.745; v.cy = 0.11; v.span = 0.05;
+        core::View fixed = v; fixed.max_iter = v.iterations(); fixed.auto_iter = false;
+        const core::View t = core::tile_view(v, 1300, 700, 512, 512, 512, 188);
+        check("tile: iterations fixed at the big view's", !t.auto_iter && t.max_iter == v.iterations() &&
+              t.iterations() == v.iterations());
+        check("tile: the same plane units per pixel", std::fabs(t.span / 188 - v.span / 700) < 1e-18);
+        core::ExportOptions eo; eo.w = 1300; eo.h = 700; eo.threads = 3;
+        std::vector<double> prog;
+        eo.progress = [&](double p) { prog.push_back(p); };
+        core::Image tiled, whole;
+        const bool ok = core::export_image(v, eo, tiled);
+        core::RenderOptions ro; ro.threads = 3;
+        core::render(fixed, 1300, 700, whole, ro);
+        const double sh = same_share(tiled, whole);
+        check("export: tiled is the whole picture, seamless", ok && sh > 0.999, std::to_string(sh));
+        check("export: progress climbs to 1, tile by tile",
+              prog.size() == 1 + 3 * 2 && prog.front() == 0.0 && prog.back() == 1.0 &&
+              std::is_sorted(prog.begin(), prog.end()));
+        std::atomic<bool> stop{true};
+        eo.cancel = &stop;
+        core::Image dummy;
+        check("export: cancel stops it", !core::export_image(v, eo, dummy));
+        eo.cancel = nullptr; eo.progress = nullptr;
+        check("export: refuses the impossible",
+              !core::export_refusal(v, 20000, 100).empty() && !core::export_refusal(v, 12000, 12000).empty() &&
+              core::export_refusal(v, 8000, 6000).empty() && !core::export_refusal(v, 0, 10).empty());
+        core::View iv; iv.family = core::Family::Ifs;
+        iv = core::home_of(iv);
+        check("export: the IFS (one piece) has a smaller limit",
+              !core::export_refusal(iv, 8000, 6000).empty() && core::export_refusal(iv, 6000, 4000).empty());
+        {
+            eo.w = 400; eo.h = 300;
+            core::Image a, b;
+            core::export_image(iv, eo, a);
+            core::render(iv, 400, 300, b, ro);
+            check("export: the IFS is the chaos game in one piece", same_share(a, b) == 1.0);
+        }
+        // The decode and the blend, tiled, against one piece.
+        core::Image ph; ph.w = 96; ph.h = 72; ph.px.resize(96 * 72);
+        for (int y = 0; y < 72; ++y)
+            for (int x = 0; x < 96; ++x)
+                ph.px[y * 96 + x] = core::pack({static_cast<std::uint8_t>(x * 2), static_cast<std::uint8_t>(y * 3),
+                                                static_cast<std::uint8_t>((x - 48) * (x - 48) + (y - 36) * (y - 36) < 400 ? 230 : 40)});
+        core::View dv; dv.family = core::Family::Decode;
+        dv.ifs.frame_h = 0.75;
+        dv = core::home_of(dv);
+        dv.span *= 0.6;
+        eo.w = 1100; eo.h = 700; eo.photo = &ph;
+        {
+            core::Image a, b;
+            core::export_image(dv, eo, a);
+            core::RenderOptions rp = ro; rp.photo = &ph;
+            core::render(dv, 1100, 700, b, rp);
+            const double ds = same_share(a, b);
+            check("export: the decode tiles seamlessly", ds > 0.999, std::to_string(ds));
+        }
+        {
+            core::View bv = v;
+            bv.trap = {false, "ph", -0.745, 0.11, 0.03};
+            bv.blend.on = true; bv.blend.base = core::MaskBase::Photo;
+            bv.blend.strokes.push_back({true, 0.2f, 0.5f, {0.2f, 0.5f, 0.8f, 0.5f}});
+            const core::BlendMask m = core::blend_mask(bv.blend, 0.75, nullptr);
+            eo.w = 1300; eo.h = 700; eo.mask = &m;
+            core::Image a, b, layer;
+            core::export_image(bv, eo, a);
+            core::View bf = bv; bf.max_iter = bv.iterations(); bf.auto_iter = false;
+            core::render(bf, 1300, 700, b, ro);
+            core::blend_layer(bf, 1300, 700, ph, m, layer, 3);
+            core::composite(b, layer);
+            const double bs = same_share(a, b);
+            std::size_t photo_px = 0;
+            for (auto p : layer.px) photo_px += (p >> 24) == 255;
+            check("export: the blend is laid over every tile", bs > 0.999 && photo_px > 1000,
+                  std::to_string(bs) + ", " + std::to_string(photo_px) + " photo px");
         }
     }
 

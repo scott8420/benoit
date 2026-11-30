@@ -57,6 +57,7 @@ add_library(benoit_core STATIC
     # s007: fractal decode -- a partitioned IFS of the photo.
     src/core/Pifs.cpp
     src/core/Blend.cpp
+    src/core/Export.cpp
 )
 # The escape-time loop is the app's hot path: optimise those two files even in
 # the default Debug build, so exploring stays quick without a Release build.
@@ -125,6 +126,7 @@ add_executable(benoit
     src/IfsPanel.cpp
     src/DecodePanel.cpp
     src/BlendPanel.cpp
+    src/ExportDialog.cpp
     src/Explain.cpp
     src/Shell.cpp
     src/Shell_zones.cpp

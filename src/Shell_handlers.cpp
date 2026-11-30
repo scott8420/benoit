@@ -1,6 +1,7 @@
 #include "Shell.hpp"
 
 #include "AboutWindow.hpp"
+#include "ExportDialog.hpp"
 #include "ShortcutsDialog.hpp"
 #include "Log.hpp"
 #include "Registry.hpp"
@@ -35,6 +36,27 @@ void Shell::on_shortcuts() {  // handler: the keyboard reference
 void Shell::on_about() {  // handler: open the About window
     if (!m_about) m_about = std::make_unique<AboutWindow>(*this);
     m_about->present();
+}
+
+// s009: the final render. The dialog gets everything it needs as values --
+// the view, the photo, the blend's mask -- so the document can change while
+// it renders and the file is still the view you asked for.
+void Shell::on_export() {  // handler: Ctrl+E / File > Export
+    if (!m_export) {
+        m_export = std::make_unique<ExportDialog>(*this);
+        m_export->set_on_done([this](const std::string& msg) { say(msg); });
+    }
+    ExportRequest r;
+    r.view = m_doc.view();
+    if (!r.view.trap.photo.empty()) r.photo = m_photos.get(r.view.trap.photo);
+    if (r.view.blend.on && r.photo && !r.photo->empty())
+        r.mask = core::blend_mask(r.view.blend, static_cast<double>(r.photo->h) / r.photo->w, subject_mask());
+    const int sf = std::max(get_scale_factor(), 1);
+    r.win_w = m_explorer.view_w() * sf;
+    r.win_h = m_explorer.view_h() * sf;
+    r.name = m_bundle.empty() ? std::string(core::family_name(r.view.family)) : core::bundle_name(m_bundle);
+    if (!m_bundle.empty()) r.folder = Gio::File::create_for_path(m_bundle)->get_parent()->get_path();
+    m_export->open(std::move(r));
 }
 
 void Shell::on_undo() {  // handler: take the last step back

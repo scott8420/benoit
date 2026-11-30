@@ -63,6 +63,7 @@
 namespace benoit {
 
 class AboutWindow;
+class ExportDialog;
 class ShortcutsDialog;
 
 class Shell : public Gtk::ApplicationWindow {
@@ -109,7 +110,8 @@ private:
     void on_toggle_gpu();                        // category: handler: View > Draw with the GPU
     void on_toggle_preview();                    // category: handler: View > Julia preview
     void on_toggle_edit_maps();                  // category: handler: E / Maps popover -- the collage editor
-    void on_toggle_paint();                      // category: handler: B / Blend popover -- paint the mask
+    void on_toggle_paint();
+    void on_export();                            // category: handler: Ctrl+E -- the final render, as a file                      // category: handler: B / Blend popover -- paint the mask
     void on_toggle_left_drawer();                // category: handler: tab / F9 / menu
     void on_toggle_right_drawer();               // category: handler: tab / Shift+F9 / menu
     void on_close_drawers();                     // category: handler: scrim click / Esc
@@ -204,6 +206,7 @@ private:
     core::Family        m_maths_family = core::Family::Julia;   // what m_maths shows (forces the first fill)
 
     std::unique_ptr<AboutWindow>     m_about;
+    std::unique_ptr<ExportDialog>    m_export;   // s009
     std::unique_ptr<ShortcutsDialog> m_shortcuts;
 };
 

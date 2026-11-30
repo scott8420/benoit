@@ -164,6 +164,7 @@ const std::vector<ShortcutSpec>& shortcut_registry() {
         {"File", "win.open",    {"<Ctrl>o"},        "", "Open a .benoit bundle"},
         {"File", "win.save",    {"<Ctrl>s"},        "", "Save"},
         {"File", "win.save-as", {"<Ctrl><Shift>s"}, "", "Save as a new .benoit bundle"},
+        {"File", "win.export",  {"<Ctrl>e"},        "", "Export the picture -- any size, PNG / TIFF / JPEG"},
 
         // ── General ───────────────────────────────────────────────────────────
         {"General", "win.shortcuts",     {"<Ctrl>question", "<Ctrl>slash"}, "",

@@ -27,6 +27,7 @@ void Shell::bind_actions() {  // bindings: actions, model hooks, undo keys
     add_action("open",          sigc::mem_fun(*this, &Shell::on_open));
     add_action("save",          [this] { on_save(); });
     add_action("save-as",       [this] { on_save_as(); });
+    add_action("export",        [this] { on_export(); });   // s009
     add_action_with_parameter("open-recent", Glib::VARIANT_TYPE_STRING,
         [this](const Glib::VariantBase& v) {
             on_open_recent(Glib::VariantBase::cast_dynamic<Glib::Variant<Glib::ustring>>(v).get());
