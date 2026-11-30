@@ -329,6 +329,65 @@ bool blend_clear(DocJournal& j, Document& d) {
     return write(j, d, "Clear the mask", v);
 }
 
+int track_add_key(DocJournal& j, Document& d) {
+    View v = d.view();
+    const Key k = key_of(v);
+    if (v.track.keys.size() >= kMaxKeys || (!v.track.keys.empty() && v.track.keys.back() == k)) return -1;
+    v.track.keys.push_back(k);
+    if (!write(j, d, "Add key " + std::to_string(v.track.keys.size()), v)) return -1;
+    return static_cast<int>(v.track.keys.size()) - 1;
+}
+bool track_remove_key(DocJournal& j, Document& d, std::size_t i) {
+    View v = d.view();
+    if (i >= v.track.keys.size()) return false;
+    v.track.keys.erase(v.track.keys.begin() + static_cast<std::ptrdiff_t>(i));
+    return write(j, d, "Remove key " + std::to_string(i + 1), v);
+}
+bool track_replace_key(DocJournal& j, Document& d, std::size_t i) {
+    View v = d.view();
+    if (i >= v.track.keys.size()) return false;
+    v.track.keys[i] = key_of(v);
+    return write(j, d, "Set key " + std::to_string(i + 1), v);
+}
+bool track_move_key(DocJournal& j, Document& d, std::size_t i, int dir) {
+    View v = d.view();
+    const long long to = static_cast<long long>(i) + dir;
+    if (i >= v.track.keys.size() || to < 0 || to >= static_cast<long long>(v.track.keys.size())) return false;
+    std::swap(v.track.keys[i], v.track.keys[static_cast<std::size_t>(to)]);
+    return write(j, d, "Move key " + std::to_string(i + 1), v);
+}
+bool track_speed(DocJournal& j, Document& d, double speed) {
+    View v = d.view();
+    if (!std::isfinite(speed)) return false;
+    v.track.speed = std::clamp(speed, kMinFlightSpeed, kMaxFlightSpeed);
+    return write(j, d, "Flight speed", v, "flightspeed");
+}
+bool track_loop(DocJournal& j, Document& d, bool on) {
+    View v = d.view();
+    v.track.loop = on;
+    return write(j, d, on ? "Loop the flight" : "Fly once", v);
+}
+bool track_clear(DocJournal& j, Document& d) {
+    View v = d.view();
+    v.track.keys.clear();
+    return write(j, d, "Clear the keys", v);
+}
+
+bool track_go_to(DocJournal& j, Document& d, std::size_t i) {
+    View v = d.view();
+    if (i >= v.track.keys.size()) return false;
+    const Key& k = v.track.keys[i];
+    v.cx = k.cx; v.cy = k.cy; v.span = std::clamp(k.span, kMinSpan, kMaxSpan);
+    v.jr = k.jr; v.ji = k.ji;
+    return write(j, d, "Go to key " + std::to_string(i + 1), v);
+}
+
+bool track_random(DocJournal& j, Document& d, std::uint64_t seed) {
+    View v = d.view();
+    v.track = random_track(v, seed);
+    return write(j, d, "Random flight", v);
+}
+
 bool ifs_flip(DocJournal& j, Document& d, std::size_t i) {
     View v = d.view();
     if (i >= v.ifs.maps.size()) return false;
@@ -425,6 +484,19 @@ const std::vector<Verb>& verbs() {
              stroke_begin(j, d, b, 0.2, 0.3); stroke_to(j, d, 0.4, 0.35); stroke_to(j, d, 0.6, 0.5); stroke_end(j); }},
         {"blend_clear",    [](DocJournal& j, Document& d) {
              Stroke b; stroke_begin(j, d, b, 0.5, 0.5); stroke_end(j); blend_clear(j, d); }},
+        {"track_add_key",  [](DocJournal& j, Document& d) { track_add_key(j, d); }},
+        {"track_remove_key", [](DocJournal& j, Document& d) {
+             track_add_key(j, d); zoom_at(j, d, 300, 200, W, H, 3.0); track_add_key(j, d); track_remove_key(j, d, 0); }},
+        {"track_replace_key", [](DocJournal& j, Document& d) {
+             track_add_key(j, d); zoom_at(j, d, 300, 200, W, H, 3.0); track_replace_key(j, d, 0); }},
+        {"track_move_key", [](DocJournal& j, Document& d) {
+             track_add_key(j, d); zoom_at(j, d, 300, 200, W, H, 3.0); track_add_key(j, d); track_move_key(j, d, 1, -1); }},
+        {"track_speed",    [](DocJournal& j, Document& d) { track_speed(j, d, 2.5); }},
+        {"track_loop",     [](DocJournal& j, Document& d) { track_loop(j, d, true); }},
+        {"track_go_to",    [](DocJournal& j, Document& d) {
+             zoom_at(j, d, 300, 200, W, H, 3.0); track_add_key(j, d); home(j, d); track_go_to(j, d, 0); }},
+        {"track_random",   [](DocJournal& j, Document& d) { track_random(j, d, 42); }},
+        {"track_clear",    [](DocJournal& j, Document& d) { track_add_key(j, d); track_clear(j, d); }},
         {"home",           [](DocJournal& j, Document& d) { zoom_at(j, d, 0, 0, W, H, 4.0); home(j, d); }},
     };
     return table;

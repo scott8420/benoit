@@ -49,7 +49,7 @@ void Shell::on_doc_changed() {  // helper
 // allows it); it hides on leave, on another family, and mid-drag.
 void Shell::update_preview() {  // helper
     const core::View v = m_doc.view();
-    if (m_use_preview && m_hover && v.family == core::Family::Mandelbrot)
+    if (m_use_preview && m_hover && v.family == core::Family::Mandelbrot && !m_flying)
         m_preview.show_view(core::julia_preview(v, m_hover->x, m_hover->y));
     else
         m_preview.show_view(std::nullopt);
@@ -61,7 +61,7 @@ void Shell::update_preview() {  // helper
 void Shell::choose_renderer() {  // helper
     const int sf = std::max(get_scale_factor(), 1);
     const bool gpu = m_use_gpu && m_gpu.available() &&
-                     GpuView::gpu_can_draw(m_doc.view(), m_explorer.view_h() * sf);
+                     GpuView::gpu_can_draw(m_explorer.shown(), m_explorer.view_h() * sf);
     m_explorer.set_cpu_active(!gpu);
     if (gpu) m_gpu.refresh();
 }
@@ -106,6 +106,7 @@ void Shell::sync_controls() {  // helper
         }
         m_blend_panel.refresh(have, m_explorer.painting(), m_explorer.brush());
     }
+    m_flight_panel.refresh(m_flying, m_flying ? fly_time() : 0.0, m_show_keys);   // s010
     // The chaos game has no iteration count; the decode has its own steps.
     m_iterations.set_sensitive(!ifs && !dec);
     m_auto_iter.set_sensitive(!ifs && !dec);
@@ -123,7 +124,7 @@ void Shell::sync_controls() {  // helper
 
 // The readout, bottom-left on the canvas.
 void Shell::update_status() {  // helper
-    const core::View v = m_doc.view();
+    const core::View v = m_explorer.shown();   // s010: the flight's view while flying
     std::string s{core::family_name(v.family)};
     if (v.family == core::Family::Julia) s += "  c = " + cx_text(v.jr, v.ji, 4);
     // The IFS's x1 is its own home framing, not the Mandelbrot's 3 units.
@@ -143,9 +144,14 @@ void Shell::update_status() {  // helper
         const auto n = v.blend.strokes.size();
         s += n ? std::format("   blend, {} stroke{}", n, n == 1 ? "" : "s") : std::string("   blend");
     }
+    if (m_flying) {
+        const double T = core::track_seconds(v.track), t = fly_time();
+        const double shown = v.track.loop && T > 0 ? std::fmod(t, T) : std::min(t, T);
+        s += std::format("   flying {:.0f} / {:.0f} s  (Space lands)", shown, T);
+    }
     if (m_explorer.painting())
         s += std::format("   painting the {}", m_explorer.brush().fractal ? "fractal" : "photo");
-    if (m_hover) s += "   " + cx_text(m_hover->x, m_hover->y, digits_for(v.span));
+    if (m_hover && !m_flying) s += "   " + cx_text(m_hover->x, m_hover->y, digits_for(v.span));
     if (!m_explorer.cpu_active())  s += "   GPU";
     else if (m_render_ms > 0)      s += std::format("   CPU {:.0f} ms", m_render_ms);
     if (!m_said.empty()) s += "   ·   " + m_said;

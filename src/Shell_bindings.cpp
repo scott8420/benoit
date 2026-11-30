@@ -90,6 +90,15 @@ void Shell::bind_actions() {  // bindings: actions, model hooks, undo keys
     m_blend_panel.set_on_brush([this](const core::Stroke& b) { m_explorer.set_brush(b); });
     m_explorer.set_on_brush([this] { sync_controls(); });
 
+    // s010: the flight.
+    add_action("play-flight", [this] { on_play_flight(); });
+    add_action("add-key",     [this] { on_add_key(); });
+    m_explorer.set_on_interrupt([this] { stop_flight(); });
+    m_flight_panel.set_on_play([this] { on_play_flight(); });
+    m_flight_panel.set_on_surprise([this] { on_surprise_flight(); });
+    m_flight_panel.set_on_export([this] { on_export_flight(); });
+    m_flight_panel.set_on_show_keys([this](bool on) { m_show_keys = on; m_explorer.set_show_keys(on); });
+
     // A picture dropped anywhere on the window: the same as Open photo.
     auto drop = Gtk::DropTarget::create(Gio::File::get_type(), Gdk::DragAction::COPY);
     drop->signal_drop().connect([this](const Glib::ValueBase& value, double, double) {
@@ -148,6 +157,8 @@ void Shell::bind_actions() {  // bindings: actions, model hooks, undo keys
                 act = "win.edit-maps";
             if ((keyval == GDK_KEY_b || keyval == GDK_KEY_B) && mods == Gdk::ModifierType{})
                 act = "win.paint-mask";   // s008
+            if (keyval == GDK_KEY_space && mods == Gdk::ModifierType{}) act = "win.play-flight";   // s010
+            if ((keyval == GDK_KEY_k || keyval == GDK_KEY_K) && mods == Gdk::ModifierType{}) act = "win.add-key";
             if (!act || focus_is_text()) return false;
             if (auto lg = log::get(log::Area::Shell)) lg->info("window key -> {}", act);
             activate_action(act);

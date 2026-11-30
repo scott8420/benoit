@@ -166,6 +166,12 @@ const std::vector<ShortcutSpec>& shortcut_registry() {
         {"File", "win.save-as", {"<Ctrl><Shift>s"}, "", "Save as a new .benoit bundle"},
         {"File", "win.export",  {"<Ctrl>e"},        "", "Export the picture -- any size, PNG / TIFF / JPEG"},
 
+        // ── Flight (s010) ─────────────────────────────────────────────────────
+        // Doc-only: the window and the canvas hear them (not in text boxes).
+        {"Flight", "", {}, "Space", "Fly the track -- or land (a random tour when there are no keys)"},
+        {"Flight", "", {}, "K", "Add this view as a key"},
+        {"Flight", "", {}, "Any click, drag or key", "Land the flight where it took off"},
+
         // ── General ───────────────────────────────────────────────────────────
         {"General", "win.shortcuts",     {"<Ctrl>question", "<Ctrl>slash"}, "",
          "Keyboard shortcuts (this window)"},

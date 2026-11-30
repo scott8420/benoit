@@ -59,6 +59,86 @@ void Shell::on_export() {  // handler: Ctrl+E / File > Export
     m_export->open(std::move(r));
 }
 
+// s010: a flight. A picture export's request, with the flight flag: the
+// dialog renders each frame from the track.
+void Shell::on_export_flight() {  // handler: Flight popover
+    if (m_doc.view().track.keys.size() < 2) return;
+    stop_flight();
+    m_flight_panel.popdown();
+    if (!m_export) {
+        m_export = std::make_unique<ExportDialog>(*this);
+        m_export->set_on_done([this](const std::string& msg) { say(msg); });
+    }
+    ExportRequest r;
+    r.view = m_doc.view();
+    if (!r.view.trap.photo.empty()) r.photo = m_photos.get(r.view.trap.photo);
+    if (r.view.blend.on && r.photo && !r.photo->empty())
+        r.mask = core::blend_mask(r.view.blend, static_cast<double>(r.photo->h) / r.photo->w, subject_mask());
+    const int sf = std::max(get_scale_factor(), 1);
+    r.win_w = m_explorer.view_w() * sf;
+    r.win_h = m_explorer.view_h() * sf;
+    r.name = m_bundle.empty() ? std::string(core::family_name(r.view.family)) : core::bundle_name(m_bundle);
+    if (!m_bundle.empty()) r.folder = Gio::File::create_for_path(m_bundle)->get_parent()->get_path();
+    r.flight = true;
+    m_export->open(std::move(r));
+}
+
+// s010: fly, or land. No keys (fewer than two): a random tour first -- that
+// IS a step (the keys appear, and Undo takes them back).
+void Shell::on_play_flight() {  // handler: Space / Flight popover
+    if (m_flying) { stop_flight(); return; }
+    if (m_doc.view().track.keys.size() < 2) on_surprise_flight();
+    if (m_doc.view().track.keys.size() < 2) return;
+    if (m_explorer.painting()) on_toggle_paint();
+    if (m_explorer.editing()) on_toggle_edit_maps();
+    m_flying = true;
+    m_fly_start = std::chrono::steady_clock::now();
+    m_fly_tick.disconnect();
+    m_fly_tick = Glib::signal_timeout().connect(sigc::mem_fun(*this, &Shell::on_fly_tick), 16);
+    on_fly_tick();
+    update_preview();
+    sync_controls();
+}
+
+void Shell::on_surprise_flight() {  // handler: Flight popover
+    const auto seed = static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+    core::doc::track_random(m_journal, m_doc, seed);
+}
+
+void Shell::on_add_key() {  // handler: K / Flight popover
+    stop_flight();
+    const int i = core::doc::track_add_key(m_journal, m_doc);
+    say(i >= 0 ? "Key " + std::to_string(i + 1) + " added" : "That view is already the last key");
+}
+
+double Shell::fly_time() const {  // helper
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - m_fly_start).count();
+}
+
+bool Shell::on_fly_tick() {  // helper
+    if (!m_flying) return false;
+    const core::View v = m_doc.view();
+    const double t = fly_time(), T = core::track_seconds(v.track);
+    if (v.track.keys.size() < 2) { stop_flight(); return false; }
+    m_explorer.set_shown(core::track_view(v, t));
+    choose_renderer();
+    update_status();
+    if (m_flight_panel.get_visible()) m_flight_panel.refresh(true, t, m_show_keys);
+    if (!v.track.loop && t >= T) { stop_flight(); return false; }
+    return true;
+}
+
+void Shell::stop_flight() {  // helper
+    if (!m_flying) return;
+    m_flying = false;
+    m_fly_tick.disconnect();
+    m_explorer.set_shown(std::nullopt);
+    choose_renderer();
+    update_preview();
+    sync_controls();
+    update_status();
+}
+
 void Shell::on_undo() {  // handler: take the last step back
     const auto r = m_journal.undo();
     if (!r.done) return;

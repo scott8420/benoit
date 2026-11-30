@@ -79,7 +79,7 @@ void ExplorerView::draw(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h) {
     // The image was rendered for m_image_view at its own size (device px).
     // Map it to where the CURRENT view puts it: the plane point at the image's
     // top-left lands at to_pixel(now), and its pixels scale by span ratio.
-    const core::View now = m_doc.view();
+    const core::View now = shown();
     const int sf = std::max(get_scale_factor(), 1);
     const double iw = m_image->w, ih = m_image->h;
     const core::Pt tl = core::to_plane(m_image_view, 0, 0, static_cast<int>(iw), static_cast<int>(ih));
@@ -151,6 +151,7 @@ void ExplorerView::draw_box(const Cairo::RefPtr<Cairo::Context>& cr) {
 
 void ExplorerView::draw_overlays(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h) {
     draw_blend(cr, w, h);
+    if (m_show_keys && !m_shown) draw_keys(cr, w, h);
     if (collage_on()) draw_collage(cr, w, h);
     if (m_paint) draw_brush(cr, w, h);
     draw_box(cr);
@@ -187,7 +188,7 @@ void ExplorerView::request() {
     if (w <= 0 || h <= 0) return;
     {
         std::lock_guard lk(m_mx);
-        const core::View v = m_doc.view();
+        const core::View v = shown();
         m_job = Job{v, w, h, ++m_gen, nullptr};
         if ((v.trap.on || v.family == core::Family::Ifs || v.family == core::Family::Decode) && m_photo_source) m_job->photo = m_photo_source(v.trap.photo);
         m_cancel = true;   // whatever is in flight is stale now
@@ -254,6 +255,7 @@ void ExplorerView::build_input() {
     drag->set_button(GDK_BUTTON_PRIMARY);
     drag->signal_drag_begin().connect([this, g = drag.get()](double x, double y) {
         grab_focus();
+        interrupt();
         const auto st = g->get_current_event_state();
         const bool shift = (st & Gdk::ModifierType::SHIFT_MASK) == Gdk::ModifierType::SHIFT_MASK;
         const bool ctrl  = (st & Gdk::ModifierType::CONTROL_MASK) == Gdk::ModifierType::CONTROL_MASK;
@@ -364,6 +366,7 @@ void ExplorerView::build_input() {
     auto mid = Gtk::GestureDrag::create();
     mid->set_button(GDK_BUTTON_MIDDLE);
     mid->signal_drag_begin().connect([this](double, double) {
+        interrupt();
         if (m_drag != Drag::None) return;
         m_drag = Drag::Pan;
         core::doc::pan_begin(m_journal, m_doc);
@@ -384,6 +387,7 @@ void ExplorerView::build_input() {
     auto click = Gtk::GestureClick::create();
     click->set_button(GDK_BUTTON_SECONDARY);
     click->signal_pressed().connect([this](int, double x, double y) {
+        interrupt();
         core::doc::julia_at(m_journal, m_doc, x, y, view_w(), view_h());
     });
     add_controller(click);
@@ -394,6 +398,7 @@ void ExplorerView::build_input() {
                       Gtk::EventControllerScroll::Flags::DISCRETE);
     scroll->signal_scroll().connect([this](double, double dy) {
         if (dy == 0) return false;
+        interrupt();
         const double x = m_px >= 0 ? m_px : 0.5 * view_w();
         const double y = m_py >= 0 ? m_py : 0.5 * view_h();
         core::doc::zoom_at(m_journal, m_doc, x, y, view_w(), view_h(), std::pow(kWheelStep, -dy));
@@ -430,6 +435,16 @@ bool ExplorerView::on_key(guint keyval, Gdk::ModifierType state) {
     if (keyval == GDK_KEY_Escape && cancel_drag()) return true;
     const auto mods = state & (Gdk::ModifierType::CONTROL_MASK | Gdk::ModifierType::ALT_MASK);
     if (mods != Gdk::ModifierType{}) return false;   // chords belong to the window
+    if (keyval == GDK_KEY_space) {   // s010: fly / stop
+        activate_action("win.play-flight");
+        return true;
+    }
+    if (m_shown && keyval == GDK_KEY_Escape) { interrupt(); return true; }
+    interrupt();   // any other key lands the flight first
+    if (keyval == GDK_KEY_k || keyval == GDK_KEY_K) {   // s010: this view is a key
+        activate_action("win.add-key");
+        return true;
+    }
     if (m_paint && on_paint_key(keyval)) return true;
     if (collage_on() && on_collage_key(keyval)) return true;
     if (keyval == GDK_KEY_b || keyval == GDK_KEY_B) {   // s008: paint the mask
@@ -687,7 +702,7 @@ bool ExplorerView::on_paint_key(guint keyval) {
 // The photo over the picture, see-through where the mask says fractal. Made
 // at device pixels and kept until the view, the size or the photo changes.
 void ExplorerView::draw_blend(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h) {
-    const core::View now = m_doc.view();
+    const core::View now = shown();
     if (!now.blend.on || now.trap.photo.empty() || !m_photo_source) return;
     const auto photo = m_photo_source(now.trap.photo);
     if (!photo || photo->empty()) return;
@@ -747,6 +762,74 @@ void ExplorerView::draw_brush(const Cairo::RefPtr<Cairo::Context>& cr, int w, in
                 cr->stroke();
             }
         }
+    }
+    cr->restore();
+}
+
+// ── flight (s010) ──────────────────────────────────────────────────────────
+void ExplorerView::set_shown(std::optional<core::View> v) {
+    const bool was = m_shown.has_value();
+    m_shown = std::move(v);
+    if (!m_shown && was) m_image.reset();   // the flight's last frame is not the document's view
+    queue_draw();
+    if (m_cpu) request();
+}
+
+// The keys as the frames they show (the canvas' shape, their span tall),
+// numbered; the path between them as dots along each leg's centres.
+void ExplorerView::draw_keys(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h) {
+    const core::View now = m_doc.view();
+    const auto& keys = now.track.keys;
+    if (keys.empty()) return;
+    const auto px = [&](double x, double y) { return core::to_pixel(now, x, y, w, h); };
+    const auto sane = [&](core::Pt p) { return std::fabs(p.x) < 1e5 && std::fabs(p.y) < 1e5; };
+    cr->save();
+    // The path.
+    std::vector<core::Leg> legs;
+    for (std::size_t i = 0; i + 1 < keys.size(); ++i) legs.push_back(core::leg_between(keys[i], keys[i + 1]));
+    if (now.track.loop && keys.size() > 1) legs.push_back(core::leg_between(keys.back(), keys.front()));
+    for (const auto& l : legs)
+        for (int k = 0; k <= 60; ++k) {
+            const core::Key c = l.at(l.S * k / 60);
+            const core::Pt p = px(c.cx, c.cy);
+            if (!sane(p)) continue;
+            cr->arc(p.x, p.y, 1.6, 0, 2 * M_PI);
+            cr->set_source_rgba(0, 0, 0, 0.5);
+            cr->fill_preserve();
+            cr->set_source_rgba(1, 1, 1, 0.75);
+            cr->set_line_width(0.6);
+            cr->stroke();
+        }
+    // The frames.
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+        const core::Key& k = keys[i];
+        const core::Pt c = px(k.cx, k.cy);
+        if (!sane(c)) continue;
+        const double kh = k.span / now.span * h, kw = kh * w / std::max(h, 1);
+        if (kh > 4.0 * h) continue;   // a key far bigger than the window frames nothing here
+        if (kh >= 6) {
+            cr->rectangle(c.x - kw / 2 + 0.5, c.y - kh / 2 + 0.5, kw, kh);
+            cr->set_line_width(3);
+            cr->set_source_rgba(0, 0, 0, 0.5);
+            cr->stroke_preserve();
+            cr->set_line_width(1.25);
+            cr->set_source_rgba(1.0, 0.85, 0.3, 0.95);
+            cr->stroke();
+        } else {
+            cr->arc(c.x, c.y, 3.5, 0, 2 * M_PI);
+            cr->set_source_rgba(1.0, 0.85, 0.3, 0.95);
+            cr->fill();
+        }
+        const std::string n = std::to_string(i + 1);
+        const double lx = kh >= 6 ? c.x - kw / 2 + 4 : c.x + 6, ly = kh >= 6 ? c.y - kh / 2 + 14 : c.y + 4;
+        cr->set_font_size(12);
+        cr->move_to(lx, ly);
+        cr->text_path(n);
+        cr->set_line_width(3);
+        cr->set_source_rgba(0, 0, 0, 0.7);
+        cr->stroke_preserve();
+        cr->set_source_rgba(1.0, 0.85, 0.3, 1.0);
+        cr->fill();
     }
     cr->restore();
 }

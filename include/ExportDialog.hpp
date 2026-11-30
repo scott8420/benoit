@@ -35,6 +35,7 @@ struct ExportRequest {
     int win_w = 1280, win_h = 800;             // the canvas, in device pixels
     std::string name = "Benoit";               // the file's suggested name (no extension)
     std::string folder;                        // where to suggest it ("" = the dialog's choice)
+    bool flight = false;                       // s010: the view's track, as a video or frames
 };
 
 class ExportDialog : public Gtk::Window {
@@ -55,6 +56,9 @@ private:
     void stop();
     void on_progress();
     void running(bool on);
+    void start_flight(const std::string& path);
+    void find_encoder();
+    std::string format_key() const;            // png / tiff / jpeg / video / frames
 
     Gtk::Window&      m_parent;
     ExportRequest     m_req;
@@ -63,10 +67,16 @@ private:
     widgets::SpinButton m_w, m_h;
     Gtk::CheckButton  m_keep;
     widgets::DropDown m_format;
+    widgets::DropDown m_fps;
+    Gtk::Box*         m_fps_row = nullptr;
     widgets::Label    m_info;
     Gtk::ProgressBar  m_bar;
     widgets::Button   m_cancel, m_go;
     std::vector<std::string> m_formats;   // GdkPixbuf names: png, tiff, jpeg
+    std::vector<std::string> m_shown_formats;   // what the Format list holds now
+    std::string       m_ffmpeg;           // s010: its path, "" if none
+    std::string       m_encoder;          // libx264, libopenh264, libvpx-vp9 or mpeg4 ("" = none found)
+    bool              m_encoder_checked = false;
     bool              m_syncing = false;
 
     // The run.
@@ -74,6 +84,7 @@ private:
     std::atomic<bool>         m_stop{false};
     std::atomic<double>       m_progress{0};
     std::atomic<bool>         m_writing{false};
+    std::atomic<int>          m_frames_total{0};
     Glib::Dispatcher          m_tick, m_finished;
     std::mutex                m_mx;
     std::string               m_result;   // set by the worker, read on m_finished

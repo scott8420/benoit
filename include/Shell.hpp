@@ -7,6 +7,7 @@
 #include "IfsPanel.hpp"
 #include "DecodePanel.hpp"
 #include "BlendPanel.hpp"
+#include "FlightPanel.hpp"
 #include "PhotoPanel.hpp"
 #include "Photos.hpp"
 #include "core/Collage.hpp"  // s006: auto-fit
@@ -17,6 +18,7 @@
 #include <giomm/menu.h>
 #include <giomm/simpleaction.h>
 
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -111,7 +113,14 @@ private:
     void on_toggle_preview();                    // category: handler: View > Julia preview
     void on_toggle_edit_maps();                  // category: handler: E / Maps popover -- the collage editor
     void on_toggle_paint();
-    void on_export();                            // category: handler: Ctrl+E -- the final render, as a file                      // category: handler: B / Blend popover -- paint the mask
+    void on_export();
+    void on_export_flight();                     // category: handler: Flight popover -- a video or frames
+    void on_play_flight();                       // category: handler: Space / Flight popover -- fly or land
+    void on_surprise_flight();                   // category: handler: Flight popover -- a new random tour
+    void on_add_key();                           // category: handler: K / Flight popover
+    void stop_flight();                          // category: helper: land: the canvas shows the document again
+    bool on_fly_tick();                          // category: helper: one frame of the flight (a timeout)
+    double fly_time() const;                     // category: helper: seconds since take-off                            // category: handler: Ctrl+E -- the final render, as a file                      // category: handler: B / Blend popover -- paint the mask
     void on_toggle_left_drawer();                // category: handler: tab / F9 / menu
     void on_toggle_right_drawer();               // category: handler: tab / Shift+F9 / menu
     void on_close_drawers();                     // category: handler: scrim click / Esc
@@ -154,6 +163,8 @@ private:
     DecodePanel         m_decode_panel{m_doc, m_journal};
     widgets::MenuButton m_blend_button;        // s008: shows while there is a photo
     BlendPanel          m_blend_panel{m_doc, m_journal};
+    widgets::MenuButton m_flight_button;       // s010: the flight
+    FlightPanel         m_flight_panel{m_doc, m_journal};
     std::shared_ptr<const core::Image> m_mask_photo;   // s006: the photo m_mask was found in
     core::Mask          m_mask;                         // its subject, for auto-fit and the score
     widgets::SpinButton m_iterations;
@@ -168,7 +179,7 @@ private:
     // (opaque when the CPU draws, transparent when the GPU does, and always
     // the one that hears input); the readout and the drawers float on top.
     widgets::Overlay    m_overlay;
-    GpuView             m_gpu{[this] { return m_doc.view(); }, "shell.gpu"};
+    GpuView             m_gpu{[this] { return m_explorer.shown(); }, "shell.gpu"};   // s010: the flight's view while flying
     ExplorerView        m_explorer{m_doc, m_journal};
     bool                m_use_gpu = true;     // the menu's "Draw with the GPU" (a preference, not a step)
     Glib::RefPtr<Gio::SimpleAction> m_act_gpu;
@@ -178,6 +189,11 @@ private:
     Glib::RefPtr<Gio::SimpleAction> m_act_preview;
     Glib::RefPtr<Gio::SimpleAction> m_act_edit_maps;   // s006: the collage editor (a mode, not a step)
     Glib::RefPtr<Gio::SimpleAction> m_act_paint;       // s008: painting the mask (a mode, not a step)
+    // s010: the flight -- playing shows track_view(t), never writes it.
+    bool                m_flying = false;
+    bool                m_show_keys = true;
+    std::chrono::steady_clock::time_point m_fly_start;
+    sigc::connection    m_fly_tick;
     std::optional<core::Pt> m_hover;
     double              m_render_ms = 0;
     int                 m_render_w = 0, m_render_h = 0;

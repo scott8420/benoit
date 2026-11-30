@@ -3,13 +3,18 @@
 #include "Registry.hpp"
 #include "core/Export.hpp"
 
+#include "core/Flight.hpp"
+
 #include <giomm/file.h>
+#include <glibmm/miscutils.h>
+#include <glibmm/spawn.h>
 #include <gtkmm/filedialog.h>
 #include <gtkmm/headerbar.h>
 #include <gtkmm/label.h>
 #include <gtkmm/stringlist.h>
 
 #include <chrono>
+#include <cstdio>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -21,6 +26,13 @@ namespace {
 constexpr int kPresets[] = {1, 2, 4, 8};   // times the window; then "Custom"
 std::string ext_of(const std::string& fmt) { return fmt == "jpeg" ? ".jpg" : fmt == "tiff" ? ".tiff" : ".png"; }
 std::string label_of(const std::string& fmt) { return fmt == "jpeg" ? "JPEG" : fmt == "tiff" ? "TIFF" : "PNG"; }
+std::string video_ext(const std::string& enc) { return enc == "libvpx-vp9" ? ".webm" : ".mp4"; }
+std::string shell_quote(const std::string& s) {
+    std::string q = "'";
+    for (char c : s) { if (c == '\'') q += "'\\''"; else q += c; }
+    return q + "'";
+}
+constexpr int kFps[] = {24, 30, 60};
 std::string lower(std::string s) { for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); return s; }
 
 Gtk::Label* caption(const char* text) {
@@ -37,6 +49,7 @@ ExportDialog::ExportDialog(Gtk::Window& parent)
       m_preset("shell.export.preset"),
       m_w("shell.export.w"), m_h("shell.export.h"),
       m_format("shell.export.format"),
+      m_fps("shell.export.fps"),
       m_info("shell.export.info"),
       m_cancel("shell.export.cancel"), m_go("shell.export.go") {
     set_name("shell.export");
@@ -94,14 +107,23 @@ ExportDialog::ExportDialog(Gtk::Window& parent)
         for (const auto& f : Gdk::Pixbuf::get_formats())
             if (f.get_name() == want && f.is_writable()) { m_formats.push_back(want); break; }
     if (m_formats.empty()) m_formats.push_back("png");
-    std::vector<Glib::ustring> names;
-    for (const auto& f : m_formats) names.push_back(label_of(f));
-    m_format.set_model(Gtk::StringList::create(names));
+
     auto frow = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
     frow->append(*caption("Format"));
     m_format.set_hexpand(true);
     frow->append(m_format);
     m_page.append(*frow);
+    m_format.property_selected().signal_changed().connect([this] { if (!m_syncing) update_info(); });
+
+    // s010: frames a second, for a flight.
+    m_fps.set_model(Gtk::StringList::create({"24 frames a second", "30 frames a second", "60 frames a second"}));
+    m_fps.set_selected(1);
+    m_fps.property_selected().signal_changed().connect([this] { if (!m_syncing) update_info(); });
+    m_fps_row = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
+    m_fps_row->append(*caption("Frames"));
+    m_fps.set_hexpand(true);
+    m_fps_row->append(m_fps);
+    m_page.append(*m_fps_row);
 
     m_info.set_xalign(0.0f);
     m_info.set_wrap(true);
@@ -152,12 +174,51 @@ ExportDialog::~ExportDialog() {
 
 void ExportDialog::open(ExportRequest r) {
     m_req = std::move(r);
+    if (m_req.flight) find_encoder();
+    m_shown_formats.clear();
+    std::vector<Glib::ustring> names;
+    if (m_req.flight) {
+        if (!m_encoder.empty()) {
+            m_shown_formats.push_back("video");
+            names.push_back(m_encoder == "libvpx-vp9" ? "WebM video" : "MP4 video");
+        }
+        m_shown_formats.push_back("frames");
+        names.push_back("PNG frames (a folder)");
+    } else {
+        for (const auto& f : m_formats) { m_shown_formats.push_back(f); names.push_back(label_of(f)); }
+    }
+    set_title(m_req.flight ? "Export the flight" : "Export");
+    m_fps_row->set_visible(m_req.flight);
     running(false);
     m_syncing = true;
-    m_preset.set_selected(1);   // 2 x: a picture worth keeping, still quick
+    m_format.set_model(Gtk::StringList::create(names));
+    m_format.set_selected(0);
+    // A picture: 2 x (worth keeping, still quick). A flight: the window (many frames).
+    m_preset.set_selected(m_req.flight ? 0 : 1);
     m_syncing = false;
-    set_size_preset(1);
+    set_size_preset(m_req.flight ? 0 : 1);
     present();
+}
+
+std::string ExportDialog::format_key() const {
+    if (m_shown_formats.empty()) return "png";
+    return m_shown_formats[std::min<std::size_t>(m_format.get_selected(), m_shown_formats.size() - 1)];
+}
+
+// ffmpeg, if this system has it, and the best encoder it offers.
+void ExportDialog::find_encoder() {
+    if (m_encoder_checked) return;
+    m_encoder_checked = true;
+    m_ffmpeg = Glib::find_program_in_path("ffmpeg");
+    if (m_ffmpeg.empty()) return;
+    std::string out, err;
+    int status = 0;
+    try {
+        Glib::spawn_sync("", std::vector<std::string>{m_ffmpeg, "-hide_banner", "-encoders"}, Glib::SpawnFlags::DEFAULT,
+                         {}, &out, &err, &status);
+    } catch (const Glib::Error&) { return; }
+    for (const char* e : {"libx264", "libopenh264", "libvpx-vp9", "mpeg4"})
+        if (out.find(std::string(" ") + e + " ") != std::string::npos) { m_encoder = e; break; }
 }
 
 void ExportDialog::set_size_preset(int k) {
@@ -194,6 +255,18 @@ void ExportDialog::update_info() {
     const std::string no = core::export_refusal(m_req.view, w, h);
     m_go.set_sensitive(no.empty() && !m_running);
     if (!no.empty()) { m_info.set_text("Too big: " + no + "."); return; }
+    if (m_req.flight) {
+        const int fps = kFps[std::min<guint>(m_fps.get_selected(), 2)];
+        const double T = core::track_seconds(m_req.view.track);
+        const int n = std::max(1, static_cast<int>(std::ceil(T * fps)));
+        std::string s = std::format("{} frames ({:.0f} s at {} a second), {:.1f} megapixels each.", n, T, fps,
+                                    static_cast<double>(w) * h / 1e6);
+        if (format_key() == "video") s += " Encoded by ffmpeg (" + m_encoder + ").";
+        else if (m_encoder.empty()) s += " No video: ffmpeg was not found, so the frames go in a folder.";
+        if (m_req.view.blend.on && m_req.photo) s += " The blend is laid over each.";
+        m_info.set_text(s);
+        return;
+    }
     const double mp = static_cast<double>(w) * h / 1e6;
     std::string s = std::format("{:.1f} megapixels, about {:.0f} MB in memory while it renders.", mp, mp * 3);
     if (m_req.view.blend.on && m_req.photo) s += " The blend is laid over it.";
@@ -202,18 +275,26 @@ void ExportDialog::update_info() {
 }
 
 void ExportDialog::choose_file() {
-    const std::string fmt = m_formats[std::min<std::size_t>(m_format.get_selected(), m_formats.size() - 1)];
+    const std::string fmt = format_key();
     auto dialog = Gtk::FileDialog::create();
-    dialog->set_title("Export the picture");
+    dialog->set_title(m_req.flight ? "Export the flight" : "Export the picture");
     dialog->set_modal(true);
     dialog->set_accept_label("Export");
-    dialog->set_initial_name(m_req.name + ext_of(fmt));
+    if (fmt == "video")       dialog->set_initial_name(m_req.name + " flight" + video_ext(m_encoder));
+    else if (fmt == "frames") dialog->set_initial_name(m_req.name + " flight frames");
+    else                      dialog->set_initial_name(m_req.name + ext_of(fmt));
     if (!m_req.folder.empty()) dialog->set_initial_folder(Gio::File::create_for_path(m_req.folder));
     dialog->save(*this, [this, dialog, fmt](const Glib::RefPtr<Gio::AsyncResult>& res) {
         try {
             auto f = dialog->save_finish(res);
             if (!f || f->get_path().empty()) return;
             std::string path = f->get_path();
+            if (fmt == "video" || fmt == "frames") {
+                if (fmt == "video" && lower(std::filesystem::path(path).extension().string()) != video_ext(m_encoder))
+                    path += video_ext(m_encoder);
+                start_flight(path);
+                return;
+            }
             const std::string e = lower(std::filesystem::path(path).extension().string());
             const bool ok = fmt == "jpeg" ? (e == ".jpg" || e == ".jpeg")
                           : fmt == "tiff" ? (e == ".tif" || e == ".tiff") : e == ".png";
@@ -231,7 +312,7 @@ void ExportDialog::running(bool on) {
     m_cancel.set_label(on ? "Cancel" : "Close");
     for (Gtk::Widget* w : {static_cast<Gtk::Widget*>(&m_preset), static_cast<Gtk::Widget*>(&m_w),
                            static_cast<Gtk::Widget*>(&m_h), static_cast<Gtk::Widget*>(&m_keep),
-                           static_cast<Gtk::Widget*>(&m_format)})
+                           static_cast<Gtk::Widget*>(&m_format), static_cast<Gtk::Widget*>(&m_fps)})
         w->set_sensitive(!on);
     if (!on) update_info();
     else m_go.set_sensitive(false);
@@ -240,7 +321,7 @@ void ExportDialog::running(bool on) {
 void ExportDialog::start(const std::string& path) {
     if (m_running) return;
     const int w = static_cast<int>(m_w.get_value()), h = static_cast<int>(m_h.get_value());
-    const std::string fmt = m_formats[std::min<std::size_t>(m_format.get_selected(), m_formats.size() - 1)];
+    const std::string fmt = format_key();
     Glib::RefPtr<Gdk::Pixbuf> pix;
     try {
         pix = Gdk::Pixbuf::create(Gdk::Colorspace::RGB, false, 8, w, h);
@@ -307,8 +388,96 @@ void ExportDialog::on_progress() {
     if (m_stop) return;
     const double p = m_progress.load();
     m_bar.set_fraction(p);
+    if (m_req.flight) {
+        const int n = m_frames_total.load();
+        m_bar.set_text(std::format("Frame {} of {}", std::min(n, static_cast<int>(std::lround(p * n)) + 1), n));
+        return;
+    }
     m_bar.set_text(m_req.view.family == core::Family::Ifs && p < 1.0 ? "Rendering (in one piece)…"
                                                                       : std::format("Rendering… {:.0f}%", 100 * p));
+}
+
+// s010: the flight, frame by frame through export_image, into ffmpeg's
+// stdin (raw RGB) or into numbered PNGs in a folder.
+void ExportDialog::start_flight(const std::string& path) {
+    if (m_running) return;
+    int w = static_cast<int>(m_w.get_value()), h = static_cast<int>(m_h.get_value());
+    const bool video = format_key() == "video";
+    if (video) { w -= w % 2; h -= h % 2; }   // 4:2:0 video wants even sides
+    const int fps = kFps[std::min<guint>(m_fps.get_selected(), 2)];
+    const double T = core::track_seconds(m_req.view.track);
+    const int n = std::max(1, static_cast<int>(std::ceil(T * fps)));
+    if (!video) {
+        std::error_code ec;
+        std::filesystem::create_directories(path, ec);
+        if (ec) { m_info.set_text("Could not make the folder: " + ec.message()); return; }
+    }
+    m_stop = false;
+    m_progress = 0;
+    m_writing = false;
+    m_frames_total = n;
+    running(true);
+    m_bar.set_fraction(0);
+    m_info.set_text(std::format("{} frames, {} × {}, to {}", n, w, h, std::filesystem::path(path).filename().string()));
+    if (m_thread.joinable()) m_thread.join();
+    m_thread = std::jthread([this, path, video, w, h, fps, n, req = m_req, ffmpeg = m_ffmpeg, enc = m_encoder] {
+        const auto t0 = std::chrono::steady_clock::now();
+        const std::string name = std::filesystem::path(path).filename().string();
+        std::string msg;
+        FILE* pipe = nullptr;
+        if (video) {
+            std::string cmd = shell_quote(ffmpeg) + " -y -loglevel error -f rawvideo -pix_fmt rgb24 -s " +
+                              std::to_string(w) + "x" + std::to_string(h) + " -r " + std::to_string(fps) +
+                              " -i - -c:v " + enc + " -pix_fmt yuv420p";
+            if (enc == "libx264") cmd += " -crf 18 -preset medium";
+            else if (enc == "libvpx-vp9") cmd += " -crf 30 -b:v 0";
+            else cmd += " -q:v 3";
+            cmd += " " + shell_quote(path);
+            pipe = popen(cmd.c_str(), "w");
+            if (!pipe) msg = "Could not start ffmpeg.";
+        }
+        std::vector<guint8> rgb(static_cast<std::size_t>(w) * h * 3);
+        bool ok = msg.empty();
+        for (int i = 0; ok && i < n; ++i) {
+            if (m_stop) { ok = false; break; }
+            const core::View fv = core::track_view(req.view, static_cast<double>(i) / fps);
+            core::ExportOptions eo;
+            eo.w = w; eo.h = h;
+            eo.cancel = &m_stop;
+            eo.photo = req.photo.get();
+            eo.mask = req.mask.empty() ? nullptr : &req.mask;
+            core::Image img;
+            if (!core::export_image(fv, eo, img)) { ok = false; break; }
+            for (std::size_t k = 0; k < img.px.size(); ++k) {
+                rgb[3 * k]     = static_cast<guint8>(img.px[k] >> 16);
+                rgb[3 * k + 1] = static_cast<guint8>(img.px[k] >> 8);
+                rgb[3 * k + 2] = static_cast<guint8>(img.px[k]);
+            }
+            if (video) {
+                if (std::fwrite(rgb.data(), 1, rgb.size(), pipe) != rgb.size()) { msg = "ffmpeg stopped taking frames."; ok = false; break; }
+            } else {
+                try {
+                    auto pix = Gdk::Pixbuf::create_from_data(rgb.data(), Gdk::Colorspace::RGB, false, 8, w, h, w * 3);
+                    pix->save((std::filesystem::path(path) / std::format("frame_{:05}.png", i + 1)).string(), "png");
+                } catch (const Glib::Error& e) { msg = std::string("Could not write a frame: ") + e.what(); ok = false; break; }
+            }
+            m_progress = static_cast<double>(i + 1) / n;
+            m_tick.emit();
+        }
+        if (pipe) {
+            const int rc = pclose(pipe);
+            if (ok && rc != 0) { msg = "ffmpeg could not make the video (exit " + std::to_string(rc) + ")."; ok = false; }
+            if (!ok) { std::error_code ec; std::filesystem::remove(path, ec); }   // no half video left behind
+        }
+        if (ok) {
+            const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            msg = std::format("Exported {} ({} frames, {} × {}, {:.1f} s)", name, n, w, h, s);
+        } else if (msg.empty()) {
+            msg = m_stop ? "Export cancelled." : "The flight could not be rendered.";
+        }
+        { std::lock_guard lk(m_mx); m_result = msg; }
+        m_finished.emit();
+    });
 }
 
 }  // namespace benoit

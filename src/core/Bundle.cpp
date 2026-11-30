@@ -95,6 +95,12 @@ std::string encode_view(const View& v) {
         bl["strokes"].push_back(o);
     }
     j["blend"] = bl;
+    nlohmann::ordered_json tr;   // s010
+    tr["speed"] = v.track.speed;
+    tr["loop"]  = v.track.loop;
+    tr["keys"]  = nlohmann::ordered_json::array();
+    for (const auto& k : v.track.keys) tr["keys"].push_back({k.cx, k.cy, k.span, k.jr, k.ji});
+    j["track"] = tr;
     return j.dump(2) + "\n";
 }
 
@@ -204,6 +210,22 @@ std::optional<View> decode_view(const std::string& text, std::string* error) {
                 if (!ok) continue;
                 for (const auto& x : o["pts"]) st.pts.push_back(static_cast<float>(x.get<double>()));
                 v.blend.strokes.push_back(std::move(st));
+            }
+    }
+    if (j.contains("track") && j["track"].is_object()) {   // s010
+        const auto& tr = j["track"];
+        take(tr, "speed", v.track.speed);
+        v.track.speed = std::clamp(v.track.speed, kMinFlightSpeed, kMaxFlightSpeed);
+        take(tr, "loop", v.track.loop);
+        if (tr.contains("keys") && tr["keys"].is_array())
+            for (const auto& k : tr["keys"]) {
+                if (!k.is_array() || k.size() != 5 || v.track.keys.size() >= kMaxKeys) continue;
+                bool ok = true;
+                for (const auto& x : k) ok = ok && finite_num(x);
+                if (!ok || !(k[2].get<double>() > 0)) continue;
+                v.track.keys.push_back({k[0].get<double>(), k[1].get<double>(),
+                                        std::clamp(k[2].get<double>(), kMinSpan, kMaxSpan),
+                                        k[3].get<double>(), k[4].get<double>()});
             }
     }
     return v;

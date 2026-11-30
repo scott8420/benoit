@@ -94,6 +94,10 @@ void Shell::build_header() {  // zone: family / palette / iterations / home / un
     m_blend_button.set_popover(m_blend_panel);
     m_blend_button.set_visible(false);
     header->pack_start(m_blend_button);
+    m_flight_button.set_icon_name("airplane-mode-symbolic");
+    m_flight_button.set_tooltip_text("Flight -- fly a track around the fractal  (Space)");
+    m_flight_button.set_popover(m_flight_panel);
+    header->pack_start(m_flight_button);
     {
         m_iterations.set_range(core::kMinIter, core::kMaxIter);
         m_iterations.set_increments(64, 512);
@@ -178,6 +182,9 @@ void Shell::build_drawers() {  // zone: overlay + two edge drawers, tabs, scrim
             "its likeness while the rest dissolves.\n\n"
             "<b>Ctrl+S</b> saves a <i>.benoit</i> folder (the view and a copy of "
             "the photo); <b>Ctrl+O</b> opens one.\n\n"
+            "<b>Flight</b> (the plane button, or <b>Space</b>): the camera flies "
+            "a track -- a random tour of the edge, zooming in, out and about, or "
+            "keys you set by hand with <b>K</b>. Export it as a video.\n\n"
             "Every move is a step: <b>Ctrl+Z</b> walks back, <b>Ctrl+Shift+Z</b> "
             "forward. <b>Ctrl+0</b> goes home.\n\n"
             "Keys on the canvas: arrows pan, <b>+</b> / <b>−</b> zoom, "

@@ -90,6 +90,17 @@ public:
     const core::Stroke& brush() const { return m_brush; }
     void set_on_brush(std::function<void()> f) { m_on_brush = std::move(f); }
 
+    // s010: the FLIGHT. While a flight plays, the canvas shows that view (not
+    // the document's) -- set_shown(view); nullopt goes back. Any pointer or
+    // key input while flying calls on_interrupt first (the Shell stops it).
+    // With show_keys, the track's keys are drawn as frames, numbered, with
+    // the path between their centres dotted.
+    void set_shown(std::optional<core::View> v);
+    core::View shown() const { return m_shown ? *m_shown : m_doc.view(); }
+    bool flying() const { return m_shown.has_value(); }
+    void set_on_interrupt(std::function<void()> f) { m_on_interrupt = std::move(f); }
+    void set_show_keys(bool on) { m_show_keys = on; queue_draw(); }
+
 private:
     struct Job {
         core::View view;
@@ -162,6 +173,13 @@ private:
     const core::Image* m_layer_photo = nullptr;
     const core::Mask*  m_layer_subject = nullptr;
     MaskSource            m_mask_source;
+
+    // Flight (s010).
+    void   draw_keys(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h);
+    void   interrupt() { if (m_shown && m_on_interrupt) m_on_interrupt(); }
+    std::optional<core::View> m_shown;
+    bool                  m_show_keys = true;
+    std::function<void()> m_on_interrupt;
     std::function<void()> m_on_brush;
 
     // The worker.

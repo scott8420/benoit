@@ -1119,6 +1119,80 @@ int main() {
     }
 
     {
+        std::cout << "\n-- s010: flight --\n";
+        const core::Key a{-0.6, 0.0, 3.0, 0, 0}, deep{-0.6, 0.0, 3e-3, 0, 0};
+        const core::Leg z = core::leg_between(a, deep);
+        check("leg: one centre is a pure zoom", z.pure_zoom && std::fabs(z.S - std::log(1000.0) / core::kFlightRho) < 1e-9);
+        bool mono = true;
+        for (int k = 1; k <= 50; ++k) mono = mono && z.at(z.S * k / 50).span < z.at(z.S * (k - 1) / 50).span;
+        check("leg: and the span shrinks all the way", mono && z.at(z.S).span == deep.span);
+        const core::Key l{-1.5, 0.0, 0.01, 0, 0}, r{0.3, 0.0, 0.01, 0, 0};
+        const core::Leg far = core::leg_between(l, r);
+        const core::Key mid = far.at(far.S / 2);
+        check("leg: far apart, it zooms out, across, and back in",
+              !far.pure_zoom && mid.span > 20 * l.span && std::fabs(mid.cx - (-0.6)) < 1e-6);
+        check("leg: it starts and ends exactly on the keys",
+              far.at(0).cx == l.cx && far.at(0).span == l.span && far.at(far.S) == r);
+        double worst = 0;
+        for (int k = 1; k <= 400; ++k) {
+            const core::Key p = far.at(far.S * (k - 1) / 400), q = far.at(far.S * k / 400);
+            worst = std::max(worst, std::hypot(q.cx - p.cx, q.cy - p.cy) / std::min(p.span, q.span));
+            worst = std::max(worst, std::fabs(std::log(q.span / p.span)));
+        }
+        check("leg: smooth -- no step moves more than a tenth of the view", worst < 0.1, std::to_string(worst));
+
+        core::View v;
+        v.family = core::Family::Julia;
+        v.track.keys = {a, {-0.2, 0.3, 0.1, -0.8, 0.156}, {0.1, -0.1, 0.5, -0.4, 0.6}};
+        v.track.keys[0].jr = -0.8; v.track.keys[0].ji = 0.0;
+        const double T = core::track_seconds(v.track);
+        check("track: its length is its legs'", std::fabs(T - core::leg_seconds(core::leg_between(v.track.keys[0], v.track.keys[1]), 1.0) -
+                                                         core::leg_seconds(core::leg_between(v.track.keys[1], v.track.keys[2]), 1.0)) < 1e-9);
+        const core::View t0 = core::track_view(v, 0), t1 = core::track_view(v, T), th = core::track_view(v, T * 0.3);
+        check("track: starts on key 1, ends on the last", core::key_of(t0) == v.track.keys[0] && core::key_of(t1) == v.track.keys[2]);
+        check("track: the Julia constant morphs on the way", th.ji > 0.01 && th.ji < 0.155, std::to_string(th.ji));
+        check("track: the rest of the view is the view's", th.family == v.family && th.palette == v.palette && th.track == v.track);
+        v.track.loop = true;
+        const double TL = core::track_seconds(v.track);
+        check("track: a loop flies home and wraps", TL > T && core::key_of(core::track_view(v, TL)) == v.track.keys[0] &&
+              core::key_of(core::track_view(v, TL + 0.5)) == core::key_of(core::track_view(v, 0.5)));
+
+        core::View m;   // the Mandelbrot: a random tour
+        const core::Track r1 = core::random_track(m, 7), r2 = core::random_track(m, 7), r3 = core::random_track(m, 8);
+        check("random: the same seed, the same tour; another seed, another", r1 == r2 && !(r1 == r3));
+        check("random: from home, looping, with dives and pull-backs",
+              r1.loop && r1.keys.size() == 9 && r1.keys.front() == core::key_of(core::home_of(m)));
+        bool edge = true, gpu = true;
+        for (std::size_t i = 1; i < r1.keys.size(); ++i) {
+            core::View kv = m;
+            kv.cx = r1.keys[i].cx; kv.cy = r1.keys[i].cy; kv.span = r1.keys[i].span;
+            edge = edge && core::interest_at(kv, kv.cx, kv.cy, kv.span / 40, kv.iterations()) > 0;
+            gpu = gpu && core::fp32_can_draw(kv, 800);
+        }
+        check("random: every stop is on the edge of the set, not flat", edge);
+        check("random: and shallow enough for the GPU to fly it live", gpu);
+        core::View dv; dv.family = core::Family::Decode;
+        const core::Track rd = core::random_track(dv, 3);
+        bool inframe = rd.keys.size() > 2;
+        for (const auto& k : rd.keys) inframe = inframe && std::fabs(k.cx) <= 0.5 && k.span > 0;
+        check("random: the decode tours its frame", inframe);
+        {
+            using core::Document;
+            Document d; core::DocJournal j{d};
+            d.set_door([&] { return j.open(); });
+            { Document::Loading ld(d); d.put(Document::kView, core::View{}); }
+            check("keys: add returns the index; the same view twice is refused",
+                  core::doc::track_add_key(j, d) == 0 && core::doc::track_add_key(j, d) == -1 && j.size() == 1);
+            for (int k = 0; k < 10; ++k) core::doc::track_speed(j, d, 0.5 * k);
+            check("keys: speed merges and clamps", j.size() == 2 && d.view().track.speed == core::kMaxFlightSpeed);
+            core::doc::track_random(j, d, 5);
+            check("keys: a random flight is one step", j.size() == 3 && d.view().track.keys.size() == 9);
+            j.undo(); j.undo(); j.undo();
+            check("keys: undo walks back", d.view() == core::View{});
+        }
+    }
+
+    {
         std::cout << "\n-- s005: the .benoit bundle --\n";
         namespace fs = std::filesystem;
         using core::View;
@@ -1135,6 +1209,7 @@ int main() {
         v.blend.on = true; v.blend.base = core::MaskBase::Fractal;
         v.blend.strokes.push_back({false, 0.0123f, 0.7f, {0.1f, 0.2f, 1.0f / 3.0f, 0.999f}});
         v.blend.strokes.push_back({true, 0.3f, 0.0f, {0.5f, 0.5f}});
+        v.track = {{{-0.745, 0.11, 1.0 / 3.0 * 1e-3, -0.8, 0.156}, {0.1, 0.2, 0.3, 0.4, 0.5}}, 1.0 / 3.0, true};
         {
             std::string why;
             const auto back = core::decode_view(core::encode_view(v), &why);

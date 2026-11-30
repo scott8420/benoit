@@ -24,6 +24,7 @@
 //     into one step each (merge keys "zoom", "pan", "iter");
 //   * a no-op (zoom already at the limit, the same palette) is not a step.
 #include "core/Blend.hpp"
+#include "core/Flight.hpp"
 #include "core/Fractal.hpp"
 #include "core/Ifs.hpp"
 #include "core/Palette.hpp"
@@ -68,6 +69,7 @@ struct View {
     Ifs         ifs = ifs_preset("Fern", 1.0);   // s006: the maps the IFS family draws
     DecodeParams decode;                         // s007: the fractal decode (frame: ifs.frame_h)
     Blend       blend;                           // s008: the photo over the fractal, and its mask
+    Track       track;                           // s010: the flight's keyframes
     bool operator==(const View&) const = default;
 
     double magnification() const { return 3.0 / span; }
@@ -204,6 +206,21 @@ void stroke_to(DocJournal& j, Document& d, double u, double v);
 bool stroke_end(DocJournal& j);
 void stroke_cancel(DocJournal& j);
 bool blend_clear(DocJournal& j, Document& d);
+// s010 -- the flight. add appends this view as a key (refused at kMaxKeys,
+// or when it is the last key already) and returns its index (-1 refused);
+// replace sets key i to this view; move swaps key i with i + dir; speed
+// drags merge ("flightspeed").
+int  track_add_key(DocJournal& j, Document& d);
+bool track_remove_key(DocJournal& j, Document& d, std::size_t i);
+bool track_replace_key(DocJournal& j, Document& d, std::size_t i);
+bool track_move_key(DocJournal& j, Document& d, std::size_t i, int dir);
+bool track_speed(DocJournal& j, Document& d, double speed);
+bool track_loop(DocJournal& j, Document& d, bool on);
+bool track_clear(DocJournal& j, Document& d);
+// A random tour (random_track) in place of the keys: one step, "Random flight".
+bool track_random(DocJournal& j, Document& d, std::uint64_t seed);
+// Jump the view to key i (a step: "Go to key 3").
+bool track_go_to(DocJournal& j, Document& d, std::size_t i);
 // s006: all the maps at once (Auto-fit); refused if they would not draw.
 bool ifs_set_maps(DocJournal& j, Document& d, const std::vector<Map>& maps, const std::string& label);
 // s006 ship 2: a drag of the collage editor is ONE step, like a pan: begin
