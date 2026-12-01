@@ -99,7 +99,7 @@ std::string encode_view(const View& v) {
     tr["speed"] = v.track.speed;
     tr["loop"]  = v.track.loop;
     tr["keys"]  = nlohmann::ordered_json::array();
-    for (const auto& k : v.track.keys) tr["keys"].push_back({k.cx, k.cy, k.span, k.jr, k.ji});
+    for (const auto& k : v.track.keys) tr["keys"].push_back({k.cx, k.cy, k.span, k.jr, k.ji, k.heading, k.pitch});
     j["track"] = tr;
     nlohmann::ordered_json ld;   // s013
     ld["style"] = std::string(land_style_name(v.land.style));
@@ -110,6 +110,7 @@ std::string encode_view(const View& v) {
     ld["heading"] = v.land.heading; ld["pitch"] = v.land.pitch;
     ld["haze"] = v.land.haze;     ld["follow"] = v.land.follow;
     ld["photo_colours"] = v.land.photo_colours;
+    ld["erosion"] = v.land.erosion; ld["rivers"] = v.land.rivers; ld["clouds"] = v.land.clouds;   // s015
     ld["figures"] = nlohmann::ordered_json::array();   // s014: [kind, x, y, size, flip]
     for (const auto& f : v.land.figures)
         ld["figures"].push_back({std::string(figure_kind_name(f.kind)), f.x, f.y, f.size, f.flip});
@@ -221,6 +222,11 @@ std::optional<View> decode_view(const std::string& text, std::string* error) {
         take(ld, "haze", L.haze);       L.haze = std::clamp(L.haze, 0.0, 1.0);
         take(ld, "follow", L.follow);   L.follow = std::clamp(L.follow, 0.0, 1.0);
         take(ld, "photo_colours", L.photo_colours);
+        // s015: a land saved before there was weather keeps its old look.
+        L.erosion = L.rivers = L.clouds = 0;
+        take(ld, "erosion", L.erosion); L.erosion = std::clamp(L.erosion, 0.0, 1.0);
+        take(ld, "rivers", L.rivers);   L.rivers = std::clamp(L.rivers, 0.0, 1.0);
+        take(ld, "clouds", L.clouds);   L.clouds = std::clamp(L.clouds, 0.0, 1.0);
         if (ld.contains("figures") && ld["figures"].is_array())
             for (const auto& o : ld["figures"]) {
                 if (!o.is_array() || o.size() < 4 || !o[0].is_string() || L.figures.size() >= kMaxFigures) continue;
@@ -266,13 +272,15 @@ std::optional<View> decode_view(const std::string& text, std::string* error) {
         take(tr, "loop", v.track.loop);
         if (tr.contains("keys") && tr["keys"].is_array())
             for (const auto& k : tr["keys"]) {
-                if (!k.is_array() || k.size() != 5 || v.track.keys.size() >= kMaxKeys) continue;
+                if (!k.is_array() || (k.size() != 5 && k.size() != 7) || v.track.keys.size() >= kMaxKeys) continue;   // s016: + heading, pitch
                 bool ok = true;
                 for (const auto& x : k) ok = ok && finite_num(x);
                 if (!ok || !(k[2].get<double>() > 0)) continue;
                 v.track.keys.push_back({k[0].get<double>(), k[1].get<double>(),
                                         std::clamp(k[2].get<double>(), kMinSpan, kMaxSpan),
-                                        k[3].get<double>(), k[4].get<double>()});
+                                        k[3].get<double>(), k[4].get<double>(),
+                                        k.size() == 7 ? std::fmod(std::fmod(k[5].get<double>(), 360.0) + 360.0, 360.0) : 0.0,
+                                        k.size() == 7 ? std::clamp(k[6].get<double>(), -80.0, 60.0) : 0.0});
             }
     }
     return v;

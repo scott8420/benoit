@@ -27,6 +27,14 @@
 // the sky from its top, the haze from its horizon, far rock and near grass
 // from the land under the skyline (photo_colours()).
 //
+// ── s015: weather ──────────────────────────────────────────────────────────
+// Rain wears the land (droplet erosion: gullies, fans), gathers downhill into
+// streams and lakes (a priority flood gives every place its way down; deep
+// basins cut a gorge out), and steep streams fall in steps: pools and
+// waterfalls, with spray. A second fractal over the sky gives cumulus, which
+// shade the land. Erosion and rivers change the terrain (cached); clouds are
+// only drawn.
+//
 // The heights live in a periodic grid (kGrid x kGrid over kWorld units), so
 // the land goes on for ever; repeats are far apart and lost in the haze.
 #include "core/Image.hpp"
@@ -78,6 +86,14 @@ struct Land {
     double follow  = 0.8;    // 0 .. 1: how much the photo's skyline shapes the land
     bool   photo_colours = true;   // colours from the photo (when there is one)
     std::vector<Figure> figures;   // s014
+    // s015 -- water at work. A bundle saved before s015 loads with these at 0.
+    double erosion = 0.5;    // 0 .. 1: how long rain has worn the land (gullies, fans)
+    double rivers  = 0.5;    // 0 .. 1: how many streams (0 none; more: smaller ones too)
+    double clouds  = 0.3;    // 0 .. 1: how much of the sky is cloud
+    // s016 -- set by a flight, never saved: the camera's bank (degrees,
+    // + right wing down) and how far the wind has carried the clouds (km).
+    double roll    = 0;
+    double drift   = 0;
     bool operator==(const Land&) const = default;
 };
 
@@ -100,8 +116,8 @@ struct LandColours {
 LandColours photo_colours(const Image& photo);   // see the top of the file
 
 // The heights for a Land (and its photo, if any). Built once and cached by
-// land_terrain() -- only style, seed, rough, relief, follow and the photo
-// change them.
+// land_terrain() -- only style, seed, rough, relief, follow, the photo and
+// (s015) erosion, rivers and, with rivers, the water level change them.
 struct Terrain {
     int n = 0;
     double world = kLandWorld;
@@ -109,15 +125,41 @@ struct Terrain {
     float hmax = 0;
     LandColours colours;     // from the photo, or the defaults
     double height(double x, double y) const;   // bilinear, periodic; (x, y) the map
+
+    // s015. Water, on a coarser grid (m x m over the same world).
+    int m = 0;
+    std::vector<float> w;      // the surface of rivers and lakes (world units); under the ground where dry
+    std::vector<float> wet;    // 0 .. 1: how much water gathers there (valley floors, stream banks)
+    std::vector<float> spray;  // 0 .. 1: near a waterfall
+    std::vector<float> rush;   // a stream's own slope (0 still .. 1+ a fall)
+    double water_surface(double x, double y) const;   // -1e9 when there are no rivers
+    double wetness(double x, double y) const;
+    double mist(double x, double y) const;
+    double current(double x, double y) const;
+    // The cloud field (cn x cn over the world): 0 .. 1 noise, cut by Land::clouds when drawn.
+    int cn = 0;
+    std::vector<float> cloud;
+    double cloud_noise(double x, double y) const;
+    // What was built, for the tests and the status line.
+    int river_cells = 0, lake_cells = 0, falls = 0;
 };
 Terrain build_terrain(const Land& land, const Image* photo, int n = kLandGrid,
                       const std::atomic<bool>* cancel = nullptr);
+// s015: wear `h` (m x m, 0 .. 1, periodic) by `drops` raindrops per cell
+// (hydraulic erosion: each picks up soil running downhill and lays it down
+// where it slows). `z` is the height of 1 in grid cells. Deterministic.
+void erode(std::vector<double>& h, int m, double z, double drops, std::uint32_t seed,
+           const std::atomic<bool>* cancel = nullptr);
 // The cached terrain for this land + photo (thread-safe; keeps the last two).
-std::shared_ptr<const Terrain> land_terrain(const Land& land, const Image* photo);
+// With `cancel`: gives up (nullptr) when it is set, e.g. a slider moved on.
+std::shared_ptr<const Terrain> land_terrain(const Land& land, const Image* photo,
+                                            const std::atomic<bool>* cancel = nullptr);
 
 // The camera's eye height in world units: the ground (or water) under it,
 // plus the view's span.
 double eye_height(const View& v, const Terrain& t);
+// s016: what the span stands on at (x, y): the ground, the sea, or a stream or lake.
+double ground_level(const Land& land, const Terrain& t, double x, double y);
 
 struct LandRenderOptions {
     int threads = 0;

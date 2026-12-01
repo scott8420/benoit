@@ -319,7 +319,7 @@ void ExportDialog::update_info() {
     if (!no.empty()) { m_info.set_text("Too big: " + no + "."); return; }
     if (m_req.flight) {
         const int fps = kFps[std::min<guint>(m_fps.get_selected(), 2)];
-        const double T = core::track_seconds(m_req.view.track);
+        const double T = core::track_seconds(m_req.view);
         const int n = std::max(1, static_cast<int>(std::ceil(T * fps)));
         std::string s = std::format("{} frames ({:.0f} s at {} a second), {:.1f} megapixels each.", n, T, fps,
                                     static_cast<double>(w) * h / 1e6);
@@ -480,7 +480,7 @@ void ExportDialog::start_flight(const std::string& path) {
     const bool video = format_key() == "video";
     if (video) { w -= w % 2; h -= h % 2; }   // 4:2:0 video wants even sides
     const int fps = kFps[std::min<guint>(m_fps.get_selected(), 2)];
-    const double T = core::track_seconds(m_req.view.track);
+    const double T = core::track_seconds(m_req.view);
     const int n = std::max(1, static_cast<int>(std::ceil(T * fps)));
     if (!video) {
         std::error_code ec;
@@ -514,7 +514,7 @@ void ExportDialog::start_flight(const std::string& path) {
         const core::View steady = core::flight_steady(req.view);
         for (int i = 0; ok && i < n; ++i) {
             if (m_stop) { ok = false; break; }
-            const core::View fv = core::track_view(steady, static_cast<double>(i) / fps);
+            const core::View fv = core::track_view(steady, static_cast<double>(i) / fps, req.photo.get());
             core::ExportOptions eo;
             eo.w = w; eo.h = h;
             eo.supersample = ss;

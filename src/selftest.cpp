@@ -1306,6 +1306,7 @@ int main() {
         check("terrain: rougher land has more small-scale relief",
               bumpiness(core::build_terrain(rough, nullptr, 256)) > 1.3 * bumpiness(core::build_terrain(smooth, nullptr, 256)));
         core::Land al = L; al.style = LandStyle::Alien;
+        al.erosion = al.rivers = 0;   // (the style itself, before any rain)
         const auto at = core::build_terrain(al, nullptr, 256);
         int flat = 0;   // mesas: many neighbours at exactly the same height band
         for (int i = 0; i + 1 < at.n; ++i)
@@ -1444,6 +1445,235 @@ int main() {
         core::View sv = with; sv.land.figures.push_back({FigureKind::Photo, 0.2, 0.3, 0.05, true});
         const auto back = core::decode_view(core::encode_view(sv));
         check("bundle: the figures come back", back && back->land.figures == sv.land.figures);
+    }
+
+    {
+        std::cout << "\n-- s015: rain, rivers, clouds --\n";
+        using core::LandStyle;
+        core::Land dry; dry.erosion = 0; dry.rivers = 0;
+        core::Land worn = dry; worn.erosion = 1.0;
+        const core::Terrain a = core::build_terrain(dry, nullptr, 256);
+        const core::Terrain b = core::build_terrain(worn, nullptr, 256);
+        double moved = 0;
+        for (std::size_t i = 0; i < a.h.size(); ++i) moved += std::fabs(b.h[i] - a.h[i]);
+        moved /= a.h.size();
+        std::cout << "  (erosion moved the ground " << moved * 1000 << " m on average; peaks "
+                  << a.hmax * 1000 << " -> " << b.hmax * 1000 << " m)\n";
+        check("erosion: rain wears the land (metres, not millimetres)", moved > 0.002 && moved < 0.2);
+        check("erosion: the peaks come down", b.hmax < a.hmax);
+        check("erosion: no rain, no change", a.h == core::build_terrain(dry, nullptr, 256).h);
+        {   // A big enough grid rains in parallel tiles: still the same land every time.
+            const core::Terrain p1 = core::build_terrain(worn, nullptr, 512), p2 = core::build_terrain(worn, nullptr, 512);
+            check("erosion: the same seed wears the same way, however many threads", p1.h == p2.h);
+        }
+        {   // A cone: drops run off it, so its slopes lose and its foot gains.
+            const int m = 64;
+            std::vector<double> h(static_cast<std::size_t>(m) * m);
+            for (int y = 0; y < m; ++y)
+                for (int x = 0; x < m; ++x) h[static_cast<std::size_t>(y) * m + x] = std::max(0.0, 1.0 - std::hypot(x - 32, y - 32) / 24.0);
+            const auto before = h;
+            core::erode(h, m, 20.0, 2.0, 7);
+            double slope = 0, foot = 0;
+            for (int y = 0; y < m; ++y)
+                for (int x = 0; x < m; ++x) {
+                    const double r = std::hypot(x - 32, y - 32);
+                    const std::size_t i = static_cast<std::size_t>(y) * m + x;
+                    if (r > 6 && r < 18) slope += h[i] - before[i];
+                    if (r > 24 && r < 30) foot += h[i] - before[i];
+                }
+            check("erosion: a cone's slopes lose soil and its foot gains it", slope < 0 && foot > 0);
+        }
+
+        core::Land wet = dry; wet.rivers = 0.5; wet.erosion = 0.5;
+        const core::Terrain r = core::build_terrain(wet, nullptr, 512);
+        std::cout << "  (" << r.river_cells << " stream cells, " << r.lake_cells << " lake cells, " << r.falls << " falls)\n";
+        check("rivers: none asked for, none made", a.w.empty() && a.water_surface(1, 1) < -1e8);
+        check("rivers: streams and lakes are made", r.river_cells > 0 && r.lake_cells > 0);
+        int under = 0, on = 0;
+        for (int i = 0; i < 2000; ++i) {
+            const double x = (i % 50) * 0.48, y = (i / 50) * 0.6;
+            if (r.water_surface(x, y) > r.height(x, y)) ++on; else ++under;
+        }
+        std::cout << "  (water at " << on << " of " << on + under << " places)\n";
+        check("rivers: water covers some of the land, not most", on > 0 && on < (on + under) / 3);
+        core::Land more = wet; more.rivers = 0.9;
+        check("rivers: more rivers, more streams", core::build_terrain(more, nullptr, 512).river_cells > r.river_cells);
+        check("rivers: the wet valleys are known", r.wetness(0.3, 0.3) >= 0 && !r.wet.empty());
+        core::Land al = wet; al.style = LandStyle::Alien;
+        check("falls: streams fall over the Alien land's cliffs", core::build_terrain(al, nullptr, 512).falls > 0);
+        {   // Water never runs uphill: along each stream the surface only falls.
+            int bad = 0, seen = 0;
+            const int M = r.m;
+            for (int y = 0; y < M; ++y)
+                for (int x = 0; x < M; ++x) {
+                    const std::size_t i = static_cast<std::size_t>(y) * M + x;
+                    if (r.rush[i] <= 0) continue;
+                    ++seen;
+                    // Some neighbour of a running stream cell is lower water or the sea.
+                    bool lower = false;
+                    for (int k = 0; k < 9 && !lower; ++k) {
+                        const std::size_t q = static_cast<std::size_t>((y + k / 3 - 1 + M) % M) * M + (x + k % 3 - 1 + M) % M;
+                        lower = r.w[q] < r.w[i];
+                    }
+                    bad += !lower;
+                }
+            std::cout << "  (" << bad << " of " << seen << " running cells with nowhere lower)\n";
+            check("rivers: running water nearly always has lower water beside it", seen > 0 && bad * 10 < seen);
+        }
+
+        // The camera at home, rendered small.
+        core::View v = core::home_of(core::View{}, core::Family::Landscape);
+        v.land.erosion = 0.5; v.land.rivers = 0.5; v.land.clouds = 0;
+        core::View overcast = v; overcast.land.clouds = 1.0;
+        const auto t = core::land_terrain(v.land, nullptr);
+        const core::Rgb clear = core::land_sample(v, *t, 400, 300, 200, 20);
+        const core::Rgb grey = core::land_sample(overcast, *t, 400, 300, 200, 20);
+        std::cout << "  (sky " << int(clear.r) << "," << int(clear.g) << "," << int(clear.b) << " -> overcast "
+                  << int(grey.r) << "," << int(grey.g) << "," << int(grey.b) << ")\n";
+        check("clouds: an overcast sky is grey, not blue", (grey.b - grey.r) < (clear.b - clear.r) - 20);
+        check("clouds: the same terrain serves both (clouds are only drawn)", core::land_terrain(overcast.land, nullptr) == t);
+        int darker = 0;
+        core::View lit = v, cloudy = v; lit.land.sun_el = cloudy.land.sun_el = 50; cloudy.land.clouds = 1.0;
+        for (int x = 20; x < 400; x += 40) {
+            const core::Rgb p = core::land_sample(lit, *t, 400, 300, x, 280), q = core::land_sample(cloudy, *t, 400, 300, x, 280);
+            darker += q.r + q.g + q.b + 20 < p.r + p.g + p.b;
+        }
+        check("clouds: under an overcast sky the land is in shade", darker >= 7);
+        check("camera: over a stream or lake, it stands on the water",
+              core::eye_height(v, *t) >= std::max(t->height(v.cx, v.cy), t->water_surface(v.cx, v.cy)) + v.span - 1e-9);
+
+        // Verbs, undo, saved work.
+        {
+            core::Document d; core::DocJournal j{d};
+            d.set_door([&] { return j.open(); });
+            { core::Document::Loading ld(d); d.put(core::Document::kView, v); }
+            core::doc::land_set(j, d, "erosion", 0.2);
+            core::doc::land_set(j, d, "erosion", 0.3);   // a drag: one step
+            core::doc::land_set(j, d, "rivers", 2.0);    // clamped
+            core::doc::land_set(j, d, "clouds", 0.7);
+            check("verbs: erosion, rivers, clouds set and clamp",
+                  d.view().land.erosion == 0.3 && d.view().land.rivers == 1.0 && d.view().land.clouds == 0.7 && j.size() == 3);
+            j.undo(); j.undo(); j.undo();
+            check("verbs: undo walks them back", d.view() == v);
+        }
+        core::View sv = v; sv.land.erosion = 0.25; sv.land.rivers = 0.75; sv.land.clouds = 0.125;
+        const auto back = core::decode_view(core::encode_view(sv));
+        check("bundle: rain, rivers and clouds come back", back && back->land == sv.land);
+        const auto old = core::decode_view(
+            R"({"format": 1, "family": "Landscape", "span": 0.25, "land": {"style": "Ridged", "seed": 3}})");
+        check("bundle: a land saved before s015 keeps its old look (no rain, rivers or clouds)",
+              old && old->land.erosion == 0 && old->land.rivers == 0 && old->land.clouds == 0 && old->land.seed == 3);
+    }
+
+    {
+        std::cout << "\n-- s016: flight over the land --\n";
+        core::View v = core::home_of(core::View{}, core::Family::Landscape);
+        v.land.heading = 30; v.land.pitch = -7;
+        const core::Key k = core::key_of(v);
+        check("keys: over the land a key keeps where the camera looks", k.heading == 30 && k.pitch == -7);
+        core::View flat = v; flat.family = core::Family::Mandelbrot;
+        check("keys: a 2D key keeps no camera turn", core::key_of(flat).heading == 0 && core::key_of(flat).pitch == 0);
+        const core::Key a{0, 0, 0.1, 0, 0, 0, -4}, b{1.5, 0, 0.1, 0, 0, 0, -4}, c{3, 0, 0.1, 0, 0, 0, -4};
+        core::Key turn = b; turn.heading = 170;
+        check("legs: farther takes longer", core::land_leg_seconds(a, c, 1) > core::land_leg_seconds(a, b, 1) &&
+                                           std::fabs(core::land_leg_seconds(a, b, 1) - 5.0) < 1e-9);
+        check("legs: turning round takes time too", core::land_leg_seconds(b, turn, 1) > 3.5);
+        check("legs: the short way round (350 to 10 is 20 degrees)",
+              core::land_leg_seconds(core::Key{0, 0, 0.1, 0, 0, 350, 0}, core::Key{0, 0, 0.1, 0, 0, 10, 0}, 1) == core::kMinLegSeconds);
+
+        // A track with a right turn in it.
+        core::View f = v;
+        f.land.rivers = 0; f.land.erosion = 0; f.land.clouds = 0.5;
+        f.track.loop = false;
+        f.track.keys = {{0, 0, 0.3, 0, 0, 0, -5}, {0, 2, 0.3, 0, 0, 45, -5}, {2, 3, 0.3, 0, 0, 90, -5}, {4, 3, 0.3, 0, 0, 90, -5}};
+        const double T = core::track_seconds(f);
+        double t1 = core::land_leg_seconds(f.track.keys[0], f.track.keys[1], 1);
+        check("flight: its length is its legs'", std::fabs(T - t1 - core::land_leg_seconds(f.track.keys[1], f.track.keys[2], 1) -
+                                                           core::land_leg_seconds(f.track.keys[2], f.track.keys[3], 1)) < 1e-9);
+        const core::View s0 = core::track_view(f, 0), s1 = core::track_view(f, t1), sT = core::track_view(f, T);
+        check("flight: starts on key 1, passes through key 2, ends on the last",
+              std::hypot(s0.cx, s0.cy) < 1e-9 && std::hypot(s1.cx, s1.cy - 2) < 1e-9 && std::hypot(sT.cx - 4, sT.cy - 3) < 1e-9 &&
+              std::fabs(s1.land.heading - 45) < 1e-9);
+        double fastest = 0, worst_turn = 0, most_bank = 0;
+        for (double t = 0; t + 1.0 / 30 <= T; t += 1.0 / 30) {
+            const core::View p = core::track_view(f, t), q = core::track_view(f, t + 1.0 / 30);
+            fastest = std::max(fastest, std::hypot(q.cx - p.cx, q.cy - p.cy) * 30);
+            worst_turn = std::max(worst_turn, std::fabs(std::remainder(q.land.heading - p.land.heading, 360.0)));
+            most_bank = std::max(most_bank, p.land.roll);
+        }
+        std::cout << "  (fastest " << fastest * 1000 << " m/s, sharpest turn " << worst_turn * 30
+                  << " deg/s, most bank " << most_bank << " deg)\n";
+        check("flight: smooth -- no frame jumps (under 0.6 km/s, 3 degrees a frame)", fastest < 0.6 && worst_turn < 3);
+        check("flight: it banks right into a right turn", most_bank > 5);
+        check("flight: still at the ends of an open track, level on landing", sT.land.roll == 0 && s0.land.roll == 0);
+        check("flight: the clouds drift with the wind", s0.land.drift == 0 && s1.land.drift > 0);
+        {
+            const auto ter = core::land_terrain(f.land, nullptr);
+            const core::Rgb c0 = core::land_sample(s0, *ter, 200, 120, 100, 10);
+            core::View later = s0; later.land.drift = 3;
+            const core::Rgb c1 = core::land_sample(later, *ter, 200, 120, 100, 10);
+            int changed = 0;
+            for (int x = 0; x < 200; x += 10) {
+                const core::Rgb p = core::land_sample(s0, *ter, 200, 120, x, 12), q = core::land_sample(later, *ter, 200, 120, x, 12);
+                changed += std::abs(p.r - q.r) + std::abs(p.g - q.g) + std::abs(p.b - q.b) > 6;
+            }
+            (void)c0; (void)c1;
+            check("render: drifted clouds are somewhere else in the sky", changed > 0);
+            core::View banked = s0; banked.land.roll = 20; banked.land.pitch = 0;
+            core::View level = banked; level.land.roll = 0;
+            // Banked right, the horizon tilts: the left of the frame sees more sky, the right more land.
+            const auto sky_rows = [&](const core::View& w, int x) {
+                int n = 0;
+                for (int y = 0; y < 120; y += 2) {
+                    const core::Rgb q = core::land_sample(w, *ter, 200, 120, x, y);
+                    n += q.b > q.g + 15 && q.b > 150;
+                }
+                return n;
+            };
+            check("render: banked right, the horizon tilts", sky_rows(banked, 10) > sky_rows(level, 10) &&
+                                                              sky_rows(banked, 190) < sky_rows(level, 190));
+        }
+
+        // The random tour: a circuit from Home over the land, never into it.
+        core::View tv = core::home_of(core::View{}, core::Family::Landscape);
+        tv.track = core::random_track(tv, 11);
+        check("tour: a loop of keys from Home", tv.track.loop && tv.track.keys.size() >= 6 &&
+                                                tv.track.keys[0] == core::key_of(core::home_of(tv)));
+        check("tour: the same seed, the same tour", core::random_track(tv, 11) == tv.track);
+        {
+            const auto ter = core::land_terrain(tv.land, nullptr);
+            const double TT = core::track_seconds(tv);
+            double low = 1e9;
+            for (double t = 0; t < TT; t += 0.1) {
+                const core::View w = core::track_view(tv, t);
+                low = std::min(low, core::eye_height(w, *ter) - ter->height(w.cx, w.cy));
+            }
+            std::cout << "  (tour " << TT << " s, lowest " << low * 1000 << " m over the ground)\n";
+            check("tour: the camera never meets the ground", low > 0.004);
+            check("tour: a loop wraps smoothly", std::hypot(core::track_view(tv, TT - 1e-6).cx - core::track_view(tv, 0).cx,
+                                                            core::track_view(tv, TT - 1e-6).cy - core::track_view(tv, 0).cy) < 1e-3);
+        }
+
+        // Undo and saved work.
+        {
+            core::Document d; core::DocJournal j{d};
+            d.set_door([&] { return j.open(); });
+            { core::Document::Loading ld(d); d.put(core::Document::kView, v); }
+            core::doc::track_add_key(j, d);
+            core::View w = d.view(); w.land.heading = 200;
+            core::doc::land_set(j, d, "heading", 200);
+            core::doc::track_go_to(j, d, 0);
+            check("keys: going to a key turns the camera back", d.view().land.heading == 30 && d.view().land.pitch == -7);
+            j.undo(); j.undo(); j.undo();
+            check("keys: undo walks back", d.view() == v);
+        }
+        core::View sv = f;
+        const auto back = core::decode_view(core::encode_view(sv));
+        check("bundle: the keys' turn and tilt come back", back && back->track == sv.track);
+        const auto old = core::decode_view(
+            R"({"format": 1, "family": "Mandelbrot", "span": 3, "track": {"keys": [[0, 0, 1, 0, 0], [1, 0, 1, 0, 0]]}})");
+        check("bundle: keys saved before s016 still load", old && old->track.keys.size() == 2 && old->track.keys[1].heading == 0);
+        check("bundle: a flight's bank and drift are not saved", back && back->land.roll == 0 && back->land.drift == 0);
     }
 
     {

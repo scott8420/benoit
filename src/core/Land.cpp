@@ -7,6 +7,8 @@
 #include <cmath>
 #include <mutex>
 #include <numbers>
+#include <queue>
+#include <cstring>
 #include <thread>
 
 namespace benoit::core {
@@ -234,6 +236,361 @@ double Terrain::height(double x, double y) const {
     return mix(mix(H(x0, y0), H(x1, y0), ax), mix(H(x0, y1), H(x1, y1), ax), ay);
 }
 
+// ── s015: water at work ────────────────────────────────────────────────────
+namespace {
+float fsample(const std::vector<float>& g, int m, double world, double x, double y) {
+    const double gx = x / world * m - 0.5, gy = y / world * m - 0.5;   // cell centres
+    const double fx = std::floor(gx), fy = std::floor(gy);
+    const double ax = gx - fx, ay = gy - fy;
+    const auto wrap = [m](long long i) { return static_cast<int>(((i % m) + m) % m); };
+    const int x0 = wrap(static_cast<long long>(fx)), y0 = wrap(static_cast<long long>(fy));
+    const int x1 = (x0 + 1) % m, y1 = (y0 + 1) % m;
+    const auto G = [&](int i, int j) { return static_cast<double>(g[static_cast<std::size_t>(j) * m + i]); };
+    return static_cast<float>(mix(mix(G(x0, y0), G(x1, y0), ax), mix(G(x0, y1), G(x1, y1), ax), ay));
+}
+
+// A small deterministic random stream.
+struct Rng {
+    std::uint32_t s;
+    double next() { s = s * 1664525u + 1013904223u; return (hash3(s, 17, 91) >> 8) * (1.0 / 16777216.0); }
+};
+}  // namespace
+
+double Terrain::water_surface(double x, double y) const {
+    return w.empty() ? -1e9 : fsample(w, m, world, x, y);
+}
+double Terrain::wetness(double x, double y) const {
+    return wet.empty() ? 0.0 : fsample(wet, m, world, x, y);
+}
+double Terrain::mist(double x, double y) const {
+    return spray.empty() ? 0.0 : fsample(spray, m, world, x, y);
+}
+double Terrain::current(double x, double y) const {
+    return rush.empty() ? 0.0 : fsample(rush, m, world, x, y);
+}
+double Terrain::cloud_noise(double x, double y) const {
+    return cloud.empty() ? 0.0 : fsample(cloud, cn, world, x, y);
+}
+
+// Hydraulic erosion by raindrops (after Hans Theobald Beyer's droplet model).
+// The grid is cut into tiles; a drop lives at most kLife cells, so tiles of
+// the same colour in a 2 x 2 checkerboard never touch each other's ground and
+// can rain at once -- and the result is the same however many threads.
+void erode(std::vector<double>& h, int m, double z, double drops, std::uint32_t seed,
+           const std::atomic<bool>* cancel) {
+    if (m < 16 || drops <= 0) return;
+    constexpr int kLife = 30, kR = 2;
+    constexpr double inertia = 0.06, capk = 3.0, minslope = 0.01, dep = 0.3, ero = 0.3,
+                     evap = 0.02, gravity = 4.0;
+    // Work in cell units: a height of 1 is z cells.
+    for (double& v : h) v *= z;
+    // Tiles must be wider than two drops' reach; a grid too small to split is one tile.
+    const int tile = m % 256 == 0 ? 128 : m;
+    const int nt = m / tile;
+    // The brush: weights within radius kR.
+    struct B { int dx, dy; double w; };
+    std::vector<B> brush;
+    double bsum = 0;
+    for (int dy = -kR; dy <= kR; ++dy)
+        for (int dx = -kR; dx <= kR; ++dx) {
+            const double d = std::hypot(dx, dy);
+            if (d <= kR) { brush.push_back({dx, dy, kR - d + 0.5}); bsum += kR - d + 0.5; }
+        }
+    for (auto& b : brush) b.w /= bsum;
+    const auto at = [&](int i, int j) -> double& {
+        i = ((i % m) + m) % m; j = ((j % m) + m) % m;
+        return h[static_cast<std::size_t>(j) * m + i];
+    };
+    const int passes = 4;   // so no tile's drops all fall before its neighbours'
+    const long long per_tile = static_cast<long long>(drops * tile * tile / passes);
+    const auto rain = [&](int tx, int ty, int pass) {
+        Rng rng{hash3(seed * 31u + 7u, static_cast<std::uint32_t>(ty * nt + tx), static_cast<std::uint32_t>(pass))};
+        for (long long k = 0; k < per_tile; ++k) {
+            double px = tx * tile + rng.next() * tile, py = ty * tile + rng.next() * tile;
+            double dx = 0, dy = 0, speed = 1, water = 1, sed = 0;
+            for (int life = 0; life < kLife; ++life) {
+                const int ix = static_cast<int>(std::floor(px)), iy = static_cast<int>(std::floor(py));
+                const double fx = px - ix, fy = py - iy;
+                const double h00 = at(ix, iy), h10 = at(ix + 1, iy), h01 = at(ix, iy + 1), h11 = at(ix + 1, iy + 1);
+                const double gx = (h10 - h00) * (1 - fy) + (h11 - h01) * fy;
+                const double gy = (h01 - h00) * (1 - fx) + (h11 - h10) * fx;
+                const double hh = mix(mix(h00, h10, fx), mix(h01, h11, fx), fy);
+                dx = dx * inertia - gx * (1 - inertia);
+                dy = dy * inertia - gy * (1 - inertia);
+                const double l = std::hypot(dx, dy);
+                if (l < 1e-9) break;   // flat: it soaks in
+                dx /= l; dy /= l;
+                const double nx = px + dx, ny = py + dy;
+                const int jx = static_cast<int>(std::floor(nx)), jy = static_cast<int>(std::floor(ny));
+                const double ex = nx - jx, ey = ny - jy;
+                const double nh = mix(mix(at(jx, jy), at(jx + 1, jy), ex), mix(at(jx, jy + 1), at(jx + 1, jy + 1), ex), ey);
+                const double dh = nh - hh;
+                const double cap = std::max(-dh, minslope) * speed * water * capk;
+                if (sed > cap || dh > 0) {
+                    const double put = dh > 0 ? std::min(dh, sed) : (sed - cap) * dep;
+                    sed -= put;
+                    at(ix, iy) += put * (1 - fx) * (1 - fy);
+                    at(ix + 1, iy) += put * fx * (1 - fy);
+                    at(ix, iy + 1) += put * (1 - fx) * fy;
+                    at(ix + 1, iy + 1) += put * fx * fy;
+                } else {
+                    const double take = std::min((cap - sed) * ero, -dh);
+                    for (const B& b : brush) at(ix + b.dx, iy + b.dy) -= take * b.w;
+                    sed += take;
+                }
+                speed = std::sqrt(std::max(0.0, speed * speed - dh * gravity));
+                water *= 1 - evap;
+                px = nx; py = ny;
+            }
+        }
+    };
+    for (int pass = 0; pass < passes; ++pass)
+        for (int phase = 0; phase < 4; ++phase) {
+            if (cancel && cancel->load(std::memory_order_relaxed)) break;
+            if (nt == 1) { if (phase == 0) rain(0, 0, pass); continue; }
+            std::vector<std::pair<int, int>> mine;
+            for (int ty = phase / 2; ty < nt; ty += 2)
+                for (int tx = phase % 2; tx < nt; tx += 2) mine.push_back({tx, ty});
+            parallel_rows(static_cast<int>(mine.size()), 0, [&](int i) { rain(mine[i].first, mine[i].second, pass); });
+        }
+    for (double& v : h) v /= z;
+}
+
+namespace {
+// Rivers and lakes from the worn land `hm` (m x m, 0 .. 1): where the rain
+// that falls everywhere gathers on its way down. A priority flood (Barnes)
+// from the sea -- or, with no sea, from the lowest place -- gives every cell
+// the way its water leaves; hollows fill into lakes; the flow through a cell
+// is the rain from everything upstream. Streams with enough flow are cut
+// into the land; steep reaches become steps of pools and falls.
+void build_water(Terrain& t, std::vector<double>& hm, int M, const Land& land, double top, double z) {
+    const std::size_t N = static_cast<std::size_t>(M) * M;
+    const double wl = land.water > 0.001 ? land.water : -1e9;
+    const double cs = 1024.0 / M;   // a cell here, in cells of the full-size water grid
+    std::vector<double> fill;
+    std::vector<int> parent, order;
+    static constexpr int ox[8] = {1, -1, 0, 0, 1, 1, -1, -1}, oy[8] = {0, 0, 1, -1, 1, -1, 1, -1};
+    const auto nb = [M](int c, int k) {
+        const int x = ((c % M) + ox[k] + M) % M, y = ((c / M) + oy[k] + M) % M;
+        return y * M + x;
+    };
+    const auto flood = [&] {
+        fill = hm;
+        parent.assign(N, -1);
+        order.clear();
+        order.reserve(N);
+        std::vector<char> seen(N, 0);
+        using E = std::pair<double, int>;
+        std::priority_queue<E, std::vector<E>, std::greater<E>> pq;
+        for (std::size_t i = 0; i < N; ++i)
+            if (hm[i] <= wl) { seen[i] = 1; pq.push({hm[i], static_cast<int>(i)}); }
+        if (pq.empty()) {
+            const auto lo = static_cast<int>(std::min_element(hm.begin(), hm.end()) - hm.begin());
+            seen[lo] = 1;
+            pq.push({hm[lo], lo});
+        }
+        while (!pq.empty()) {
+            const auto [f, c] = pq.top();
+            pq.pop();
+            order.push_back(c);
+            for (int k = 0; k < 8; ++k) {
+                const int q = nb(c, k);
+                if (seen[q]) continue;
+                seen[q] = 1;
+                fill[q] = std::max(hm[q], f + 1e-7);
+                parent[q] = c;
+                pq.push({fill[q], q});
+            }
+        }
+    };
+    // The hollows: connected cells under their fill level, above the sea.
+    constexpr double kWet = 0.0015;   // shallower than this is just flat ground
+    const auto hollows = [&](auto&& each) {
+        std::vector<char> done(N, 0);
+        std::vector<int> stack, cells;
+        for (std::size_t i = 0; i < N; ++i) {
+            if (done[i] || fill[i] - hm[i] < kWet || hm[i] <= wl) continue;
+            cells.clear();
+            stack.push_back(static_cast<int>(i));
+            done[i] = 1;
+            while (!stack.empty()) {
+                const int c = stack.back();
+                stack.pop_back();
+                cells.push_back(c);
+                for (int k = 0; k < 8; ++k) {
+                    const int q = nb(c, k);
+                    if (done[q] || fill[q] - hm[q] < kWet || hm[q] <= wl) continue;
+                    done[q] = 1;
+                    stack.push_back(q);
+                }
+            }
+            each(cells);
+        }
+    };
+    flood();
+    // A deep basin does not fill to its brim: its stream cuts a way out (a
+    // gorge through the lowest pass) and leaves a small lake at the bottom.
+    {
+        const double deep = 0.05;   // of the relief
+        const double wall = 0.8 / z;   // the gorge's sides: a slope of 0.8
+        bool cut = false;
+        hollows([&](const std::vector<int>& cells) {
+            int b = cells[0];
+            for (const int c : cells) if (hm[c] < hm[b]) b = c;
+            if (fill[b] - hm[b] < deep) return;
+            std::vector<char> in(N, 0);
+            for (const int c : cells) in[c] = 1;
+            double L = hm[b] + 0.4 * deep;
+            for (int c = b, guard = 0; c >= 0 && guard < M * 4; c = parent[c], ++guard) {
+                if (!in[c] && hm[c] <= L) break;
+                L = std::min(L, hm[c]) - 1e-6;
+                const double dd = hm[c] - L;
+                if (dd <= 0) continue;
+                const int R = std::min(24, static_cast<int>(std::ceil(dd / wall)));
+                const int cx = c % M, cy = c / M;
+                for (int dy = -R; dy <= R; ++dy)
+                    for (int dx = -R; dx <= R; ++dx) {
+                        const std::size_t q = static_cast<std::size_t>((cy + dy + M) % M) * M + (cx + dx + M) % M;
+                        hm[q] = std::min(hm[q], L + std::hypot(dx, dy) * wall);
+                    }
+                cut = true;
+            }
+        });
+        if (cut) flood();
+    }
+    std::vector<double> acc(N, cs * cs);   // the rain on each cell
+    for (std::size_t k = order.size(); k-- > 0;) {
+        const int c = order[k];
+        if (parent[c] >= 0) acc[parent[c]] += acc[c];
+    }
+
+    // Wetness: valley floors and stream banks (greener, darker).
+    t.m = M;
+    t.wet.assign(N, 0.0f);
+    std::vector<double> tmp(N);
+    for (std::size_t i = 0; i < N; ++i) tmp[i] = smoothstep(3.0, 12.0, std::log2(acc[i]));
+    const auto blur = [&](std::vector<double>& g, int r) {
+        std::vector<double> o(N);
+        for (int pass = 0; pass < 2; ++pass) {
+            for (int y = 0; y < M; ++y)
+                for (int x = 0; x < M; ++x) {
+                    double s = 0;
+                    for (int d = -r; d <= r; ++d) s += g[static_cast<std::size_t>(y) * M + ((x + d + M) % M)];
+                    o[static_cast<std::size_t>(y) * M + x] = s / (2 * r + 1);
+                }
+            for (int y = 0; y < M; ++y)
+                for (int x = 0; x < M; ++x) {
+                    double s = 0;
+                    for (int d = -r; d <= r; ++d) s += o[static_cast<std::size_t>((y + d + M) % M) * M + x];
+                    g[static_cast<std::size_t>(y) * M + x] = s / (2 * r + 1);
+                }
+        }
+    };
+    blur(tmp, std::max(1, static_cast<int>(2 / cs)));
+    for (std::size_t i = 0; i < N; ++i) t.wet[i] = static_cast<float>(tmp[i]);
+
+    t.w.assign(N, 0.0f);
+    t.spray.assign(N, 0.0f);
+    t.rush.assign(N, 0.0f);
+    std::vector<double> mask(N, 0.0), surf(N, -1e9), depth(N, 0.0), spray(N, 0.0), rush(N, 0.0);
+    if (land.rivers > 0.001) {
+        // The flow that makes a stream: ~40 km2 of rain at the least, ~0.05 km2 at the most.
+        const double A0 = std::pow(10.0, 4.6 - 2.9 * std::clamp(land.rivers, 0.0, 1.0));
+        std::vector<double> S(N, -1e9);
+        std::vector<char> centre(N, 0);
+        const double step = 0.035;   // the height of one fall, of the relief
+        for (const int c : order) {   // outlets first, so a reach sees the one below it
+            if (acc[c] < A0 || hm[c] <= wl) continue;
+            centre[c] = 1;
+            const int p = parent[c];
+            const double dist = p >= 0 && p % M != c % M && p / M != c / M ? std::numbers::sqrt2 : 1.0;
+            const double below = p >= 0 && centre[p] ? S[p] : (p >= 0 ? fill[p] : fill[c]);
+            const double slope = p >= 0 ? (fill[c] - fill[p]) * z / dist : 0.0;
+            double s = fill[c];
+            const double fs = s / step, fr = fs - std::floor(fs);
+            const double stepped = step * (std::floor(fs) + std::pow(fr, 6));
+            s = mix(s, stepped, smoothstep(0.06, 0.2, slope));
+            s = std::max(s, below + 1e-7);   // water never runs uphill
+            S[c] = s;
+            const double strength = std::log2(acc[c] / A0);
+            const double drop = p >= 0 && centre[p] ? (s - S[p]) * z / dist : slope;   // how fast it runs here
+            if (p >= 0 && centre[p] && drop > 0.9) {
+                spray[c] = std::min(1.0, 0.4 + strength / 4);
+                ++t.falls;
+            }
+            const double r = std::clamp((1.0 + 0.8 * strength) / cs, 0.8, 7.0);
+            const double dep = (0.005 + 0.002 * std::min(strength, 4.0)) / std::clamp(land.relief, 0.3, 3.0);
+            const int R = static_cast<int>(std::ceil(r + 1));
+            const int cx = c % M, cy = c / M;
+            for (int dy = -R; dy <= R; ++dy)
+                for (int dx = -R; dx <= R; ++dx) {
+                    const double wgt = 1.0 - std::hypot(dx, dy) / (r + 1);
+                    if (wgt <= 0) continue;
+                    const std::size_t q = static_cast<std::size_t>((cy + dy + M) % M) * M + (cx + dx + M) % M;
+                    if (wgt > mask[q]) { mask[q] = wgt; surf[q] = s; depth[q] = dep; rush[q] = drop; }
+                }
+            ++t.river_cells;
+        }
+        // Lakes: the filled hollows that a stream runs through.
+        hollows([&](const std::vector<int>& cells) {
+            double most = 0;
+            for (const int c : cells) most = std::max(most, acc[c]);
+            if (most < A0) return;
+            for (const int c : cells) {
+                mask[c] = 2; surf[c] = fill[c]; depth[c] = 0; rush[c] = 0;
+                hm[c] = std::min(hm[c], fill[c] - 0.005);   // deep enough that the ground's grain stays under
+            }
+            t.lake_cells += static_cast<int>(cells.size());
+        });
+    }
+    // A lake's level reaches a little past it, so the shore is where the
+    // level meets the ground, not the grid's edge.
+    std::vector<double> shore(N, -1e9);
+    for (std::size_t i = 0; i < N; ++i) {
+        if (mask[i] < 2) continue;
+        const int cx = static_cast<int>(i % M), cy = static_cast<int>(i / M);
+        for (int dy = -2; dy <= 2; ++dy)
+            for (int dx = -2; dx <= 2; ++dx) {
+                const std::size_t q = static_cast<std::size_t>((cy + dy + M) % M) * M + (cx + dx + M) % M;
+                if (hm[q] >= surf[i] - kWet) shore[q] = std::max(shore[q], surf[i]);   // (not down over the outlet)
+            }
+    }
+    for (std::size_t i = 0; i < N; ++i) {
+        double w = std::max(hm[i] - 0.03, shore[i]);   // dry: well under the ground, whatever its grain
+        if (mask[i] >= 2) {   // a lake: still water at its brim
+            w = surf[i];
+        } else if (mask[i] > 0) {   // a stream: cut its bed, and the water a little below the banks
+            const double bed = surf[i] - depth[i] * smoothstep(0.0, 0.6, mask[i]);
+            hm[i] = std::min(hm[i], bed);
+            w = std::max(w, surf[i] - 0.25 * depth[i]);
+        }
+        t.w[i] = static_cast<float>(w * top);
+        t.rush[i] = static_cast<float>(rush[i]);
+    }
+    blur(spray, std::max(1, static_cast<int>(3 / cs)));
+    for (std::size_t i = 0; i < N; ++i) t.spray[i] = static_cast<float>(std::min(1.0, spray[i] * 6));
+}
+
+// The cloud field: fBm, periodic over the world, 0 .. 1.
+void build_clouds(Terrain& t, std::uint32_t seed) {
+    const int C = 512;
+    t.cn = C;
+    t.cloud.assign(static_cast<std::size_t>(C) * C, 0.0f);
+    parallel_rows(C, 0, [&](int gy) {
+        for (int gx = 0; gx < C; ++gx) {
+            const double u = (gx + 0.5) / C, v = (gy + 0.5) / C;
+            double s = 0, a = 1, nrm = 0;
+            for (int P = 6, k = 0; P <= 384; P *= 2, ++k) {
+                s += a * noise(u * P, v * P, P, seed * 613u + 4049u + static_cast<std::uint32_t>(k));
+                nrm += a;
+                a *= 0.5;
+            }
+            t.cloud[static_cast<std::size_t>(gy) * C + gx] = static_cast<float>(std::clamp(0.5 + 0.75 * s / nrm, 0.0, 1.0));
+        }
+    });
+}
+}  // namespace
+
 Terrain build_terrain(const Land& land, const Image* photo, int n, const std::atomic<bool>* cancel) {
     Terrain t;
     int p2 = 16;
@@ -337,6 +694,50 @@ Terrain build_terrain(const Land& land, const Image* photo, int n, const std::at
             }
         });
     }
+    // s015: rain wears the land and gathers into streams. On a grid half as
+    // fine; the change it makes is laid back onto the full one.
+    if ((land.erosion > 0.001 || land.rivers > 0.001) && !(cancel && cancel->load())) {
+        const int M = std::max(16, n / 2);
+        const std::size_t NM = static_cast<std::size_t>(M) * M;
+        std::vector<double> lo(NM);
+        for (int y = 0; y < M; ++y)
+            for (int x = 0; x < M; ++x) {
+                const auto R = [&](int i, int j) { return raw[static_cast<std::size_t>(j % n) * n + i % n]; };
+                lo[static_cast<std::size_t>(y) * M + x] =
+                    0.25 * (R(2 * x, 2 * y) + R(2 * x + 1, 2 * y) + R(2 * x, 2 * y + 1) + R(2 * x + 1, 2 * y + 1));
+            }
+        std::vector<double> hm = lo;
+        const double z = top / (kLandWorld / M);
+        // Alien rock is harder: its mesas wear, but stay mesas.
+        erode(hm, M, z, (style == LandStyle::Alien ? 0.35 : 0.7) * std::clamp(land.erosion, 0.0, 1.0), seed, cancel);
+        if (cancel && cancel->load()) return t;
+        build_water(t, hm, M, land, top, z);
+        for (std::size_t i = 0; i < NM; ++i) lo[i] = hm[i] - lo[i];   // the change
+        parallel_rows(n, 0, [&](int gy) {
+            const double cy = (gy + 0.5) / 2 - 0.5;
+            const int y0 = static_cast<int>(std::floor(cy));
+            const double ay = cy - y0;
+            for (int gx = 0; gx < n; ++gx) {
+                const double cx = (gx + 0.5) / 2 - 0.5;
+                const int x0 = static_cast<int>(std::floor(cx));
+                const double ax = cx - x0;
+                const auto D = [&](int i, int j) {
+                    return lo[static_cast<std::size_t>((j + M) % M) * M + (i + M) % M];
+                };
+                const auto B = [&](const auto& g, double k) {
+                    const auto G = [&](int i, int j) { return k * g[static_cast<std::size_t>((j + M) % M) * M + (i + M) % M]; };
+                    return mix(mix(G(x0, y0), G(x0 + 1, y0), ax), mix(G(x0, y0 + 1), G(x0 + 1, y0 + 1), ax), ay);
+                };
+                double& r = raw[static_cast<std::size_t>(gy) * n + gx];
+                r += mix(mix(D(x0, y0), D(x0 + 1, y0), ax), mix(D(x0, y0 + 1), D(x0 + 1, y0 + 1), ax), ay);
+                // Under a stream or a lake the ground's fine grain stays under the water.
+                const double bed = B(hm, 1.0), ww = B(t.w, 1.0 / top);
+                if (ww > bed + 0.001) r = std::min(r, bed + 0.4 * (ww - bed));
+            }
+        });
+    }
+    build_clouds(t, seed);
+
     double hmax = 0;
     for (std::size_t i = 0; i < raw.size(); ++i) {
         t.h[i] = static_cast<float>(raw[i] * top);
@@ -353,27 +754,36 @@ Terrain build_terrain(const Land& land, const Image* photo, int n, const std::at
     return t;
 }
 
-std::shared_ptr<const Terrain> land_terrain(const Land& land, const Image* photo) {
+std::shared_ptr<const Terrain> land_terrain(const Land& land, const Image* photo, const std::atomic<bool>* cancel) {
     struct Key {
         LandStyle style; std::uint32_t seed; double rough, relief, follow; const Image* photo; int pw, ph; bool colours;
+        double erosion, rivers, water;
         bool operator==(const Key&) const = default;
     };
     static std::mutex mx;
     static std::vector<std::pair<Key, std::shared_ptr<const Terrain>>> cache;
     const bool usep = photo && !photo->empty();
     const Key k{land.style, land.seed, land.rough, land.relief, usep ? land.follow : 0.0, usep ? photo : nullptr,
-                usep ? photo->w : 0, usep ? photo->h : 0, usep && land.photo_colours};
+                usep ? photo->w : 0, usep ? photo->h : 0, usep && land.photo_colours,
+                land.erosion, land.rivers, land.rivers > 0.001 ? land.water : 0.0};
     std::lock_guard lk(mx);   // one build at a time: the second asker waits and shares it
     for (auto& [key, t] : cache) if (key == k) return t;
-    auto t = std::make_shared<const Terrain>(build_terrain(land, usep ? photo : nullptr));
+    if (cancel && cancel->load()) return nullptr;
+    auto t = std::make_shared<const Terrain>(build_terrain(land, usep ? photo : nullptr, kLandGrid, cancel));
+    if (cancel && cancel->load()) return nullptr;   // half built: not kept
     cache.insert(cache.begin(), {k, t});
     if (cache.size() > 2) cache.pop_back();
     return t;
 }
 
+double ground_level(const Land& land, const Terrain& t, double x, double y) {
+    double wl = land.water > 0.001 ? land.water * kLandTop * std::clamp(land.relief, 0.3, 3.0) : -1e9;
+    if (land.rivers > 0.001) wl = std::max(wl, t.water_surface(x, y));   // s015: over a stream or a lake
+    return std::max(t.height(x, y), wl);
+}
+
 double eye_height(const View& v, const Terrain& t) {
-    const double wl = v.land.water > 0.001 ? v.land.water * kLandTop * std::clamp(v.land.relief, 0.3, 3.0) : -1e9;
-    return std::max(t.height(v.cx, v.cy), wl) + std::clamp(v.span, kMinAltitude, kMaxAltitude);
+    return ground_level(v.land, t, v.cx, v.cy) + std::clamp(v.span, kMinAltitude, kMaxAltitude);
 }
 
 // ── s014: figures ──────────────────────────────────────────────────────────
@@ -548,6 +958,10 @@ struct Scene {
     V3 sky_top, sky_hor, haze, sun_c, rock, grass, sand, snowc, water;
     double step_k = 0.45;
     std::vector<Fig> figs;   // s014
+    bool hasw = false;       // s015: streams and lakes
+    double cover = 0, zb = 1, zt = 1.5, thick = 0.5;   // s015: the cloud layer
+    double cox = 0, coy = 0;   // s016: where the wind has carried it
+    double hm_all = 0;       // the highest land or water
 
     Scene(const View& v, const Terrain& tt, int W, int H, const Image* photo = nullptr) : t(tt) {
         const Land& L = v.land;
@@ -558,6 +972,11 @@ struct Scene {
         f = {std::sin(hd) * std::cos(pt), std::cos(hd) * std::cos(pt), std::sin(pt)};
         r = norm(V3{std::cos(hd), -std::sin(hd), 0});
         u = cross(r, f);
+        if (L.roll != 0) {   // s016: banked (+ right wing down)
+            const double ro = rad(std::clamp(L.roll, -60.0, 60.0)), c = std::cos(ro), sn = std::sin(ro);
+            const V3 r2 = r * c - u * sn, u2 = u * c + r * sn;
+            r = r2; u = u2;
+        }
         tanv = std::tan(rad(kLandFov) / 2);
         aspect = static_cast<double>(W) / std::max(H, 1);
         const double az = rad(L.sun_az), el = rad(std::clamp(L.sun_el, -5.0, 89.0));
@@ -571,6 +990,15 @@ struct Scene {
         rock = albedo(c.rock, 0.16); grass = albedo(c.grass, 0.1); sand = albedo(c.sand, 0.3);
         snowc = albedo(c.snow, 0.55); water = albedo(c.water, 0.04);
         step_k = L.style == LandStyle::Alien ? 0.3 : 0.45;
+        hasw = !t.w.empty() && L.rivers > 0.001;
+        hm_all = t.hmax;
+        if (hasw) for (float x : t.w) hm_all = std::max(hm_all, static_cast<double>(x));
+        cover = t.cloud.empty() ? 0.0 : std::clamp(L.clouds, 0.0, 1.0);
+        zb = 0.72 * top + 0.15;   // the peaks reach into it
+        thick = 0.4;
+        zt = zb + thick;
+        // The wind blows from the west-south-west.
+        cox = -L.drift * 0.94; coy = -L.drift * 0.34;
         for (const Figure& g : L.figures) {
             Fig fg;
             fg.sp = figure_sprite(g.kind, photo);
@@ -636,7 +1064,7 @@ struct Scene {
             const V3 a = sprite_colour(*h.g->sp, h.u, h.v);
             const V3 p = eye + d * h.t;
             const double face = dot(h.g->n, sun);   // the sun on the side we see?
-            const double sh = shadow(p + V3{0, 0, 0.0005});
+            const double sh = shadow(p + V3{0, 0, 0.0005}) * cloud_shadow(p);
             const V3 amb = vmix(sky_hor, sky_top, 0.5) * 0.45 + grass * 0.15;
             const V3 lit = a * (sun_c * (sh * (0.2 + 0.8 * std::max(face, 0.0))) + amb);
             c = vmix(c, fog(lit, d, h.t), al);
@@ -662,19 +1090,19 @@ struct Scene {
 
     // March the ray (from o along d) to the ground; returns the distance, or
     // -1 if it reaches tmax / the sky first.
-    double march(V3 o, V3 d, double tmax, int max_steps) const {
+    double march(V3 o, V3 d, double tmax, int max_steps, bool water = true) const {
         double t = 0.002, prev = 0;
         const double hm = t_hmax();
         for (int i = 0; i < max_steps && t < tmax; ++i) {
             const V3 p = o + d * t;
             if (p.z > hm && d.z >= 0) return -1;
-            const double dz = p.z - this->t.height(p.x, p.y);
+            const double dz = p.z - (water ? surf(p.x, p.y) : this->t.height(p.x, p.y));
             if (dz < 0.0006 * t) {
                 double a = prev, b = t;   // refine
                 for (int k = 0; k < 7; ++k) {
                     const double m = 0.5 * (a + b);
                     const V3 q = o + d * m;
-                    if (q.z - this->t.height(q.x, q.y) < 0) b = m; else a = m;
+                    if (q.z - (water ? surf(q.x, q.y) : this->t.height(q.x, q.y)) < 0) b = m; else a = m;
                 }
                 return b;
             }
@@ -683,7 +1111,86 @@ struct Scene {
         }
         return -1;
     }
-    double t_hmax() const { return t.hmax + 0.001; }
+    double t_hmax() const { return hm_all + 0.001; }
+    // The land, or the water on it.
+    double surf(double x, double y) const {
+        const double g = t.height(x, y);
+        return hasw ? std::max(g, t.water_surface(x, y)) : g;
+    }
+    bool in_stream(V3 p) const { return hasw && t.water_surface(p.x, p.y) >= t.height(p.x, p.y); }
+
+    // ── s015: clouds ──
+    // A heap of cloud over each place: flat-bottomed, taller where the field
+    // is thicker (cumulus), with a little fine noise at its edges.
+    double cloud_d(V3 p) const {
+        if (p.z <= zb || p.z >= zt) return 0;
+        p.x += cox; p.y += coy;
+        constexpr int big = 1 << 20;
+        // Billows: 2D noise slid sideways with height reads as 3D.
+        const double nz = t.cloud_noise(p.x, p.y) +
+                          0.09 * noise(p.x * 7 + p.z * 5, p.y * 7 - p.z * 5, big, 5151) +
+                          0.045 * noise(p.x * 17 - p.z * 12, p.y * 17 + p.z * 12, big, 5152);
+        const double c = smoothstep(0.95 - 0.8 * cover, 1.25 - 0.8 * cover, nz);
+        if (c <= 0) return 0;
+        const double ctop = zb + thick * c, cbot = zb + 0.15 * thick * (1 - c);
+        const double a = p.z - cbot, b = ctop - p.z;
+        if (a <= 0 || b <= 0) return 0;
+        return c * smoothstep(0.0, 0.03, a) * smoothstep(0.0, 0.1, b);
+    }
+    static constexpr double kSigma = 22;   // per km, inside a cloud
+    // How much sun gets through the clouds to p.
+    double cloud_shadow(V3 p) const {
+        if (cover <= 0 || sun.z <= 0.03) return 1;
+        double od = 0;
+        for (int k = 0; k < 4; ++k) {
+            const double zz = zb + thick * (k + 0.5) / 4;
+            if (zz <= p.z) continue;
+            od += cloud_d(p + sun * ((zz - p.z) / sun.z)) * kSigma * (thick / 4) / sun.z;
+        }
+        return 0.22 + 0.78 * std::exp(-0.8 * od);
+    }
+    V3 clouds_over(V3 c, V3 d, double thit) const {
+        if (cover <= 0) return c;
+        double t0 = 0, t1 = 0;
+        if (std::fabs(d.z) < 1e-6) {
+            if (eye.z <= zb || eye.z >= zt) return c;
+            t1 = 60;
+        } else {
+            const double ta = (zb - eye.z) / d.z, tb = (zt - eye.z) / d.z;
+            t0 = std::max(0.0, std::min(ta, tb));
+            t1 = std::max(ta, tb);
+        }
+        t1 = std::min({t1, thit, 60.0});
+        if (t1 <= t0) return c;
+        const int N = 40;
+        const double dt = (t1 - t0) / N;
+        // A fixed jitter per ray hides the slices.
+        std::uint32_t bits[3];
+        const float fd[3] = {static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)};
+        std::memcpy(bits, fd, sizeof bits);
+        const double jit = (hash3(bits[0], bits[1], bits[2]) >> 8) * (1.0 / 16777216.0);
+        const double mu = dot(d, sun);
+        const double phase = 0.75 + 1.6 * std::pow(std::max(mu, 0.0), 10);
+        const V3 amb = vmix(sky_hor, sky_top, 0.4) * 0.85;
+        double T = 1;
+        V3 acc{0, 0, 0};
+        for (int i = 0; i < N && T > 0.02; ++i) {
+            const double tt = t0 + (i + jit) * dt;
+            const V3 p = eye + d * tt;
+            const double den = cloud_d(p);
+            if (den <= 0) continue;
+            double od = 0;
+            if (sun.z > -0.1)
+                for (const double ls : {0.02, 0.07, 0.18, 0.4}) od += cloud_d(p + sun * ls) * kSigma * ls * 0.5;
+            const double up = std::clamp((p.z - zb) / thick, 0.0, 1.0);   // tops are brighter
+            const V3 lit = sun_c * (0.55 * phase * std::exp(-0.7 * od) * smoothstep(-0.1, 0.05, sun.z)) +
+                           amb * (0.55 + 0.45 * up);
+            const double a = 1.0 - std::exp(-den * kSigma * dt);
+            acc = acc + fog(lit, d, tt) * (T * a);
+            T *= 1 - a;
+        }
+        return acc + c * T;
+    }
 
     double shadow(V3 p) const {
         if (sun.z <= 0) return 0;
@@ -733,8 +1240,10 @@ struct Scene {
         const double slope = n.z;
         const double var = detail(p.x * 0.05, p.y * 0.05);   // broad patches
         double rocky = smoothstep(0.82, 0.62, slope) + 0.6 * smoothstep(0.4, 0.85, hrel + 0.1 * var);
-        rocky = std::clamp(rocky, 0.0, 1.0);
+        const double wv = t.wetness(p.x, p.y);   // s015: where the water gathers, greener
+        rocky = std::clamp(rocky * (1.0 - 0.5 * wv), 0.0, 1.0);
         V3 a = vmix(grass, rock, rocky) * (0.85 + 0.25 * var);
+        a = vmix(a, grass * V3{0.75, 1.0, 0.7}, 0.5 * wv * (1 - rocky));
         if (wl > -1e8 && p.z < wl + 0.005 * top && slope > 0.75) a = vmix(a, sand, 0.8 * smoothstep(wl + 0.005 * top, wl, p.z));
         if (snow < 0.999) {
             const double line = snow + 0.06 * var;
@@ -743,7 +1252,7 @@ struct Scene {
         }
         const double diff = std::max(dot(n, sun), 0.0);
         double sh = diff > 0 ? shadow(p + n * 0.003) : 0.0;
-        if (sh > 0) sh *= figure_shadow(p);
+        if (sh > 0) sh *= figure_shadow(p) * cloud_shadow(p);
         const V3 amb = vmix(sky_hor, sky_top, 0.5) * (0.35 * (0.6 + 0.4 * n.z));
         const V3 bounce = grass * (0.25 * (0.5 - 0.5 * n.z));
         const V3 c = a * (sun_c * (diff * sh) + amb + bounce);
@@ -753,7 +1262,7 @@ struct Scene {
     V3 shade(V3 d) const {
         double thit = 1e9;
         const V3 c = shade_behind(d, thit);
-        return figures_over(c, d, thit);
+        return figures_over(clouds_over(c, d, thit), d, thit);
     }
 
     V3 shade_behind(V3 d, double& thit) const {
@@ -761,7 +1270,19 @@ struct Scene {
         double tw = -1;
         if (wl > -1e8 && d.z < 0 && eye.z > wl) { tw = (wl - eye.z) / d.z; tmax = std::min(tmax, tw); }
         const double th = march(eye, d, tmax + 0.01, 420);
-        if (th > 0 && (tw < 0 || th < tw)) { thit = th; return ground(eye + d * th, d, th, true); }
+        if (th > 0 && (tw < 0 || th < tw)) {
+            thit = th;
+            const V3 p = eye + d * th;
+            V3 c = in_stream(p) ? stream(p, d, th) : ground(p, d, th, true);
+            if (hasw) {   // spray over the foot of a fall
+                const double m = t.mist(p.x, p.y);
+                if (m > 0.01) {
+                    const V3 spr = sun_c * (0.6 * cloud_shadow(p)) + vmix(sky_hor, sky_top, 0.5) * 0.8;   // bright, not grey
+                    c = vmix(c, fog(spr, d, th), 0.25 * m);
+                }
+            }
+            return c;
+        }
         if (tw > 0 && tw < 80) {
             thit = tw;
             const V3 p = eye + d * tw;
@@ -774,18 +1295,80 @@ struct Scene {
             const double de = 0.002, d0 = rip(p.x, p.y);
             const double dx = (rip(p.x + de, p.y) - d0) / de, dy = (rip(p.x, p.y + de) - d0) / de;
             const V3 n = norm(V3{-dx * k, -dy * k, 1});
-            const double c = std::max(-dot(d, n), 0.0);
-            const double F = 0.02 + 0.98 * std::pow(1 - c, 5);
-            V3 rd = d - n * (2 * dot(d, n));
-            rd.z = std::max(rd.z, 0.002);
-            const double tr = march(p + V3{0, 0, 0.001}, rd, 40, 160);
-            V3 refl = tr > 0 ? ground(p + rd * tr, rd, tw + tr, false) : sky(rd);
-            const double sh = shadow(p + V3{0, 0, 0.002});
-            refl = refl + sun_c * (2.0 * std::pow(std::max(dot(rd, sun), 0.0), 300) * sh);
-            const V3 body = water * (sun_c * (0.3 * std::max(sun.z, 0.0) * sh) + sky_top * 0.4);
-            return fog(vmix(body, refl, F), d, tw);
+            return fog(water_look(p, d, tw, n, water), d, tw);
         }
         return sky(d);
+    }
+
+    // Light off water with surface normal n: the sky and land mirrored, the sun's glint.
+    V3 water_look(V3 p, V3 d, double dist, V3 n, V3 body_albedo) const {
+        const double c = std::max(-dot(d, n), 0.0);
+        const double F = 0.02 + 0.98 * std::pow(1 - c, 5);
+        V3 rd = d - n * (2 * dot(d, n));
+        rd.z = std::max(rd.z, 0.002);
+        const double tr = march(p + V3{0, 0, 0.001}, rd, 40, 200, false);   // the land, over the water
+        const V3 refl0 = tr > 0 ? ground(p + rd * tr, rd, dist + tr, false) : clouds_over(sky(rd), rd, 1e9);
+        V3 refl = refl0;
+        const double sh = shadow(p + V3{0, 0, 0.002}) * cloud_shadow(p);
+        refl = refl + sun_c * (2.0 * std::pow(std::max(dot(rd, sun), 0.0), 300) * sh);
+        const V3 body = body_albedo * (sun_c * (0.3 * std::max(sun.z, 0.0) * sh) + sky_top * 0.4);
+        return vmix(body, refl, F);
+    }
+
+    // s015: a stream or a lake. Its surface runs with the land; where it
+    // falls steeply it breaks white, streaked down the fall.
+    V3 stream(V3 p, V3 d, double dist) const {
+        const double e = t.world / std::max(t.m, 1);
+        const double gx = (t.water_surface(p.x + e, p.y) - t.water_surface(p.x - e, p.y)) / (2 * e);
+        const double gy = (t.water_surface(p.x, p.y + e) - t.water_surface(p.x, p.y - e)) / (2 * e);
+        const double slope = std::hypot(gx, gy);
+        V3 flow = slope > 1e-6 ? V3{-gx / slope, -gy / slope, 0} : V3{0, 1, 0};
+        const V3 across = {-flow.y, flow.x, 0};
+        const double along = p.x * flow.x + p.y * flow.y, side = p.x * across.x + p.y * across.y;
+        constexpr int big = 1 << 20;
+        // Ripples drawn out along the current.
+        const double run = t.current(p.x, p.y);   // the stream's own fall here (not its banks')
+        const double k = 0.0004 * (1.0 - smoothstep(0.05, 0.8, dist)) * (0.5 + smoothstep(0.0, 0.5, run));
+        const auto rip = [&](double a, double b) { return noise(a * 12, b * 60, big, 921) + 0.4 * noise(a * 30, b * 130, big, 922); };
+        const double de = 0.002, r0 = rip(along, side);
+        const double ra = (rip(along + de, side) - r0) / de, rb = (rip(along, side + de) - r0) / de;
+        const double fall = smoothstep(0.7, 1.5, run);
+        // Running water lies nearly level across; only a fall stands up.
+        V3 n = norm(V3{-gx, -gy, 1} * (0.12 + 0.88 * fall) + V3{0, 0, 0.88 * (1 - fall)});
+        n = norm(n - flow * (ra * k) - across * (rb * k));
+        if (run < 0.02) {   // a lake (its own slope is only its shore): calm ripples
+            const double kk = 0.00012 * (1.0 - smoothstep(0.05, 0.8, dist));
+            // s016: cat's-paws in every direction, not rows of waves (rows
+            // turned a cliff's reflection into a saw-tooth).
+            const auto lr = [](double x, double y) {
+                return noise(x * 23 + y * 9, y * 23 - x * 9, big, 911) + 0.6 * noise(x * 41 - y * 27, y * 41 + x * 27, big, 912) +
+                       0.35 * noise(x * 90, y * 90, big, 913);
+            };
+            const double l0 = lr(p.x, p.y);
+            const double lx = (lr(p.x + de, p.y) - l0) / de, ly = (lr(p.x, p.y + de) - l0) / de;
+            n = vmix(norm(V3{-lx * kk, -ly * kk, 1}), n, smoothstep(0.005, 0.02, run));
+            n = norm(n);
+        }
+        const V3 body = water * V3{1.1, 1.25, 1.15};   // a stream is a little greener and lighter
+        V3 c = fall < 0.9 ? water_look(p, d, dist, n, body) : body * (sky_top * 0.4);
+        // White water: rapids, then the falls.
+        const double rapids = smoothstep(0.35, 0.7, run) * (1 - fall);
+        // Fine grain near, its average far (no moire).
+        const double nearby = 1.0 - smoothstep(0.15, 1.5, dist);
+        const double streak = 0.6 + 0.4 * nearby * (0.7 * noise(side * 140, p.z * 22, big, 923) +
+                                                    0.3 * noise(side * 420, p.z * 60, big, 926));
+        const double froth = 0.5 + 0.5 * nearby * noise(p.x * 70, p.y * 70, big, 924);
+        // (Only where the water itself tilts: a pool below a fall stays a pool.)
+        const double white = std::clamp(fall * streak * smoothstep(0.3, 0.8, slope) +
+                                        rapids * 0.6 * froth * froth * smoothstep(0.05, 0.2, slope), 0.0, 1.0);
+        if (white > 0.001) {
+            const V3 fn = norm(V3{-gx, -gy, 1} + across * (0.3 * nearby * noise(side * 120, p.z * 15, big, 925)));
+            const double diff = std::max(dot(fn, sun), 0.0) * 0.7 + 0.3 * std::max(sun.z, 0.0);
+            const double sh = shadow(p + fn * 0.003) * cloud_shadow(p);
+            const V3 foam = V3{0.7, 0.72, 0.74} * (sun_c * (diff * sh) + vmix(sky_hor, sky_top, 0.5) * 0.5);
+            c = vmix(c, foam, white);
+        }
+        return fog(c, d, dist);
     }
 };
 
@@ -846,8 +1429,8 @@ bool render_land(const View& v, int W, int H, int x0, int y0, int tw, int th, Im
     tw = std::max(tw, 1); th = std::max(th, 1);
     out.w = tw; out.h = th;
     out.px.assign(static_cast<std::size_t>(tw) * th, 0);
-    const auto terrain = land_terrain(v.land, opt.photo);
-    if (opt.cancel && opt.cancel->load()) return false;
+    const auto terrain = land_terrain(v.land, opt.photo, opt.cancel);
+    if (!terrain || (opt.cancel && opt.cancel->load())) return false;
     const Scene sc(v, *terrain, W, H, opt.photo);
     const int step = std::max(opt.step, 1);
     const int rows = (th + step - 1) / step;

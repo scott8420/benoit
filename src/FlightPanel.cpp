@@ -140,10 +140,15 @@ void FlightPanel::rebuild_rows() {
         const auto& k = keys[i];
         auto row = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 4);
         row->set_margin_start(6);
-        auto lab = Gtk::make_managed<Gtk::Label>(std::format("{}   {}", i + 1, mag(k.span)));
+        // s016: over the land a key is a place, a height and a way of looking.
+        const bool land = m_doc.view().family == core::Family::Landscape;
+        auto lab = Gtk::make_managed<Gtk::Label>(
+            land ? std::format("{}   {:.0f} m up, facing {:.0f}°", i + 1, k.span * 1000, k.heading)
+                 : std::format("{}   {}", i + 1, mag(k.span)));
         lab->set_xalign(0.0f);
         lab->set_hexpand(true);
-        lab->set_tooltip_text(std::format("centre {:.6g} {} {:.6g}i", k.cx, k.cy < 0 ? "−" : "+", std::fabs(k.cy)));
+        lab->set_tooltip_text(land ? std::format("{:.2f} km east, {:.2f} km north, looking {:+.0f}°", k.cx, k.cy, k.pitch)
+                                   : std::format("centre {:.6g} {} {:.6g}i", k.cx, k.cy < 0 ? "−" : "+", std::fabs(k.cy)));
         row->append(*lab);
         auto go = icon_button("find-location-symbolic", "Go there");
         auto set = icon_button("document-save-symbolic", "Set this key to the view now");
@@ -175,7 +180,7 @@ void FlightPanel::refresh(bool flying, double t, bool show_keys) {
     m_list.set_sensitive(!flying);
     m_export.set_sensitive(have && !flying);
     m_play.set_label(flying ? "Stop" : "Play");
-    const double T = core::track_seconds(v.track);
+    const double T = core::track_seconds(v);
     m_time.set_text(!have ? std::string()
                     : flying ? clock(v.track.loop ? std::fmod(t, T) : t) + " / " + clock(T) : clock(T));
 }

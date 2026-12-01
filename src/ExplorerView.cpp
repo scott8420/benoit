@@ -202,10 +202,14 @@ void ExplorerView::request() {
     {
         std::lock_guard lk(m_mx);
         const core::View v = shown();
-        m_job = Job{v, w, h, ++m_gen, nullptr};
+        // s016: flying over the land, the CPU cannot keep up with every tick;
+        // each frame is drawn coarse and finished, and the next one starts
+        // from wherever the flight has got to by then.
+        const bool live = m_shown.has_value() && v.family == core::Family::Landscape;
+        m_job = Job{v, w, h, ++m_gen, nullptr, live};
         if ((v.trap.on || v.family == core::Family::Ifs || v.family == core::Family::Decode ||
              v.family == core::Family::Landscape) && m_photo_source) m_job->photo = m_photo_source(v.trap.photo);
-        m_cancel = true;   // whatever is in flight is stale now
+        if (!live) m_cancel = true;   // whatever is in flight is stale now
     }
     m_cv.notify_one();
 }
@@ -223,6 +227,7 @@ void ExplorerView::worker_loop(std::stop_token st) {
             m_cancel = false;
         }
         for (int step : {kPreviewStep, 1}) {
+            if (job.live && step == 1) break;   // the flight moves on before it could finish
             const auto t0 = clock::now();
             core::Image img;
             core::RenderOptions opt;

@@ -333,6 +333,9 @@ bool land_set(DocJournal& j, Document& d, const std::string& name, double x) {
     else if (name == "pitch")   { L.pitch  = std::clamp(x, -80.0, 60.0); label = "Look up / down"; }
     else if (name == "haze")    { L.haze   = std::clamp(x, 0.0, 1.0);   label = "Haze"; }
     else if (name == "follow")  { L.follow = std::clamp(x, 0.0, 1.0);   label = "Follow the photo"; }
+    else if (name == "erosion") { L.erosion = std::clamp(x, 0.0, 1.0);  label = "Erosion"; }    // s015
+    else if (name == "rivers")  { L.rivers = std::clamp(x, 0.0, 1.0);   label = "Rivers"; }
+    else if (name == "clouds")  { L.clouds = std::clamp(x, 0.0, 1.0);   label = "Clouds"; }
     else return false;
     return write(j, d, label, v, "land" + name);
 }
@@ -478,6 +481,7 @@ bool track_go_to(DocJournal& j, Document& d, std::size_t i) {
     const Key& k = v.track.keys[i];
     v.cx = k.cx; v.cy = k.cy; v.span = std::clamp(k.span, kMinSpan, kMaxSpan);
     v.jr = k.jr; v.ji = k.ji;
+    if (v.family == Family::Landscape) { v.land.heading = k.heading; v.land.pitch = k.pitch; }   // s016
     return write(j, d, "Go to key " + std::to_string(i + 1), v);
 }
 

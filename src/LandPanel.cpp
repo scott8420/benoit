@@ -32,6 +32,9 @@ double field(const core::Land& L, const std::string& k) {
     if (k == "heading") return L.heading > 180 ? L.heading - 360 : L.heading;   // -180 .. 180
     if (k == "pitch") return L.pitch;
     if (k == "follow") return L.follow;
+    if (k == "erosion") return L.erosion;
+    if (k == "rivers") return L.rivers;
+    if (k == "clouds") return L.clouds;
     return 0;
 }
 constexpr core::LandStyle kStyles[] = {core::LandStyle::Rolling, core::LandStyle::Ridged, core::LandStyle::Alien};
@@ -104,12 +107,17 @@ LandPanel::LandPanel(core::Document& doc, core::DocJournal& journal)
     m_body.append(*slider("Mountains", "relief", 0.3, 3, 0.05, 1, "How high the land rises"));
     m_body.append(*slider("Water", "water", 0, 90, 1, 100, "The level of the lakes and the sea"));
     m_body.append(*slider("Snow line", "snow", 0, 100, 1, 100, "Where the snow starts (right: none)"));
+    m_body.append(*slider("Erosion", "erosion", 0, 100, 1, 100,
+                          "How long the rain has worn the land: gullies down the slopes, soil laid in the valleys"));
+    m_body.append(*slider("Rivers", "rivers", 0, 100, 1, 100,
+                          "Rain gathered downhill into streams and lakes; falls where they drop over steps (right: smaller streams too)"));
     m_body.append(*slider("Haze", "haze", 0, 100, 1, 100, "The air between you and the far hills"));
 
     m_body.append(*Gtk::make_managed<Gtk::Separator>());
     m_body.append(*heading("Light and camera"));
     m_body.append(*slider("Sun direction", "sun_az", 0, 359, 1, 1, "Where the sun stands: 0 north, 90 east"));
     m_body.append(*slider("Sun height", "sun_el", -5, 89, 1, 1, "Low sun: long shadows and golden haze"));
+    m_body.append(*slider("Clouds", "clouds", 0, 100, 1, 100, "Fair-weather cumulus among the peaks, and their shadows on the land"));
     m_body.append(*slider("Turn", "heading", -180, 180, 1, 1, "Which way the camera looks (drag walks, the wheel climbs)"));
     m_body.append(*slider("Look", "pitch", -60, 40, 1, 1, "Look down at the land or up at the sky"));
 

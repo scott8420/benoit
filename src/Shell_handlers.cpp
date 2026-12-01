@@ -118,9 +118,9 @@ double Shell::fly_time() const {  // helper
 bool Shell::on_fly_tick() {  // helper
     if (!m_flying) return false;
     const core::View v = m_doc.view();
-    const double t = fly_time(), T = core::track_seconds(v.track);
+    const double t = fly_time(), T = core::track_seconds(v);
     if (v.track.keys.size() < 2) { stop_flight(); return false; }
-    m_explorer.set_shown(core::track_view(v, t));
+    m_explorer.set_shown(core::track_view(v, t, m_explorer.land_photo().get()));
     choose_renderer();
     update_status();
     if (m_flight_panel.get_visible()) m_flight_panel.refresh(true, t, m_show_keys);

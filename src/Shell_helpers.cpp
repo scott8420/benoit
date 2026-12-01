@@ -154,7 +154,7 @@ void Shell::update_status() {  // helper
         s += n ? std::format("   blend, {} stroke{}", n, n == 1 ? "" : "s") : std::string("   blend");
     }
     if (m_flying) {
-        const double T = core::track_seconds(v.track), t = fly_time();
+        const double T = core::track_seconds(v), t = fly_time();
         const double shown = v.track.loop && T > 0 ? std::fmod(t, T) : std::min(t, T);
         s += std::format("   flying {:.0f} / {:.0f} s  (Space lands)", shown, T);
     }

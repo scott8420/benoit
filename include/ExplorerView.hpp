@@ -106,12 +106,16 @@ public:
     void set_on_interrupt(std::function<void()> f) { m_on_interrupt = std::move(f); }
     void set_show_keys(bool on) { m_show_keys = on; queue_draw(); }
 
+    // The Landscape's photo, if any (s014; s016: the flight finds its ground with it).
+    std::shared_ptr<const core::Image> land_photo() const;
+
 private:
     struct Job {
         core::View view;
         int        w = 0, h = 0;   // device pixels
         unsigned   gen = 0;
         std::shared_ptr<const core::Image> photo;   // s005: the trap's, if on and loaded
+        bool       live = false;   // s016: a frame of a flight over the land (preview only)
     };
     struct Done {
         core::Image image;
@@ -165,7 +169,6 @@ private:
     std::function<core::FigureKind()> m_figure_kind;   // s014
     int  m_fig_sel = -1;
     core::Figure m_fig0;
-    std::shared_ptr<const core::Image> land_photo() const;
 
     // Blend / mask (s008).
     void   draw_blend(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h);

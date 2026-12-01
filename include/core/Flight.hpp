@@ -21,12 +21,22 @@
 // The track lives in the view (View::track), so adding a key is a step, and
 // it saves with the bundle. Playing is not a step: the window shows
 // track_view(v, t) without writing it.
+//
+// s016 -- FLYING OVER THE LAND. In the Landscape a key also keeps where the
+// camera looks (heading, pitch), and a flight is not van Wijk's crane but an
+// aircraft's: one smooth curve through the keys in time (Hermite, tangents
+// weighted by the legs' lengths -- it flies THROUGH each key, slowing only at
+// the ends of an open track), the camera banking into its turns, its height
+// kept above the ground ahead (it climbs before a ridge, not into it), and
+// the clouds drifting with the wind. The random tour is a circuit from Home
+// that seeks out valleys and rivers, skimming low and climbing high in turn.
 #include <cstdint>
 #include <vector>
 
 namespace benoit::core {
 
 struct View;
+struct Image;
 
 inline constexpr double kFlightRho       = 1.41421356237309505;   // sqrt 2
 inline constexpr double kMinLegSeconds   = 1.0;
@@ -36,6 +46,7 @@ inline constexpr std::size_t kMaxKeys    = 64;
 struct Key {
     double cx = 0, cy = 0, span = 3;
     double jr = 0, ji = 0;
+    double heading = 0, pitch = 0;   // s016: the Landscape camera (degrees)
     bool operator==(const Key&) const = default;
 };
 
@@ -62,9 +73,17 @@ Leg leg_between(const Key& a, const Key& b, double rho = kFlightRho);
 double leg_seconds(const Leg& l, double speed);
 // The whole flight, in seconds (a looping track counts the leg home once).
 double track_seconds(const Track& t);
+// The same for the view's own track (s016: over the land, a leg's time is
+// set by the distance flown, the climb and the turn).
+double track_seconds(const View& v);
 // The view at time t (clamped; looping wraps). Fewer than 2 keys: v itself
-// (with one key: that key).
-View track_view(const View& v, double t);
+// (with one key: that key). Over the land `photo` (the land's photo, if any)
+// finds the ground, so the flight can clear it.
+View track_view(const View& v, double t, const Image* photo = nullptr);
+// s016: over the land, a leg's seconds at speed 1 (0.3 km/s, 60 m/s
+// climbing, 45 degrees a second turning: the slowest of the three).
+double land_leg_seconds(const Key& a, const Key& b, double speed);
+inline constexpr double kLandWind = 0.02;   // km/s: the clouds' drift while flying
 
 // s010 (Scott: "just randomly set the points as a default"): a random tour.
 // Starts and ends at the family's home framing (so it loops), and between
