@@ -8,7 +8,7 @@
 namespace benoit::core {
 
 Rgb colour_at(const View& v, const Palette& pal, double x, double y, int iters, const Image* photo) {
-    if (v.family == Family::Ifs || v.family == Family::Decode) return pal.inside;   // no per-point colour: see render()
+    if (v.family == Family::Ifs || v.family == Family::Decode || v.family == Family::Landscape) return pal.inside;   // no per-point colour: see render()
     if (v.trap.on && photo && !photo->empty() && v.family != Family::Newton) {
         const TrapHit t = escape_trapped(v.family, x, y, v.jr, v.ji, iters, v.trap,
                                          static_cast<double>(photo->h) / photo->w);
@@ -103,6 +103,13 @@ bool render(const View& v, int w, int h, Image& out, const RenderOptions& opt) {
     // s007: the photo's fractal code, decoded at the size the view shows its
     // frame (so zooming in decodes bigger -- invented detail), then cropped.
     if (v.family == Family::Decode) return render_decode(v, w, h, out, opt);
+
+    // s013: a world seen through a camera (core/Land).
+    if (v.family == Family::Landscape) {
+        LandRenderOptions lo;
+        lo.threads = opt.threads; lo.step = opt.step; lo.cancel = opt.cancel; lo.photo = opt.photo;
+        return render_land(v, w, h, 0, 0, w, h, out, lo);
+    }
 
     const Palette& pal = v.palette;
     const int iters = v.iterations();

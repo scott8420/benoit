@@ -145,7 +145,7 @@ Track random_track(const View& v, std::uint64_t seed, int dives) {
     t.loop  = true;
     const View home = home_of(v);
     t.keys.push_back(key_of(home));
-    const bool pointwise = v.family != Family::Ifs && v.family != Family::Decode;
+    const bool pointwise = v.family != Family::Ifs && v.family != Family::Decode && v.family != Family::Landscape;
     dives = std::clamp(dives, 1, 12);
     Key last = key_of(home);
     for (int i = 0; i < 2 * dives; ++i) {
@@ -153,7 +153,14 @@ Track random_track(const View& v, std::uint64_t seed, int dives) {
         const double zoom = deep ? std::pow(10.0, rng.in(1.5, 3.5)) : std::pow(10.0, rng.in(0.3, 1.0));
         const double target = home.span / zoom;
         View w = home;
-        if (pointwise) {
+        if (v.family == Family::Landscape) {
+            // s013: a wander across the land, skimming low, then climbing.
+            const double hd = v.land.heading * 3.14159265358979 / 180.0;
+            const double fwd = 1.5 * (i + 1), side = rng.in(-1.5, 1.5);
+            w.cx = home.cx + std::sin(hd) * fwd + std::cos(hd) * side;
+            w.cy = home.cy + std::cos(hd) * fwd - std::sin(hd) * side;
+            w.span = deep ? rng.in(0.04, 0.15) : rng.in(0.5, 1.4);
+        } else if (pointwise) {
             // Coarse to fine: the most interesting of 48, zoom about it, again.
             while (true) {
                 const double span = std::max(w.span / 6.0, target);

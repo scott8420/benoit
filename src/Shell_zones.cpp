@@ -89,6 +89,11 @@ void Shell::build_header() {  // zone: family / palette / iterations / home / un
     m_decode_button.set_popover(m_decode_panel);
     m_decode_button.set_visible(false);
     header->pack_start(m_decode_button);
+    m_land_button.set_icon_name("weather-few-clouds-symbolic");
+    m_land_button.set_tooltip_text("Landscape -- the land, the light and the camera");
+    m_land_button.set_popover(m_land_panel);
+    m_land_button.set_visible(false);
+    header->pack_start(m_land_button);
     m_blend_button.set_icon_name("document-edit-symbolic");
     m_blend_button.set_tooltip_text("Blend -- the photo over the fractal, and where it gives way  (B paints)");
     m_blend_button.set_popover(m_blend_panel);

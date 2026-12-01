@@ -101,6 +101,16 @@ std::string encode_view(const View& v) {
     tr["keys"]  = nlohmann::ordered_json::array();
     for (const auto& k : v.track.keys) tr["keys"].push_back({k.cx, k.cy, k.span, k.jr, k.ji});
     j["track"] = tr;
+    nlohmann::ordered_json ld;   // s013
+    ld["style"] = std::string(land_style_name(v.land.style));
+    ld["seed"] = v.land.seed;
+    ld["rough"] = v.land.rough;   ld["relief"] = v.land.relief;
+    ld["water"] = v.land.water;   ld["snow"] = v.land.snow;
+    ld["sun_az"] = v.land.sun_az; ld["sun_el"] = v.land.sun_el;
+    ld["heading"] = v.land.heading; ld["pitch"] = v.land.pitch;
+    ld["haze"] = v.land.haze;     ld["follow"] = v.land.follow;
+    ld["photo_colours"] = v.land.photo_colours;
+    j["land"] = ld;
     return j.dump(2) + "\n";
 }
 
@@ -187,6 +197,27 @@ std::optional<View> decode_view(const std::string& text, std::string* error) {
         take(dc, "iterations", it);
         if (std::find(std::begin(kDecodeBlocks), std::end(kDecodeBlocks), b) != std::end(kDecodeBlocks)) v.decode.block = b;
         v.decode.iterations = std::clamp(it, kMinDecodeIter, kMaxDecodeIter);
+    }
+    if (j.contains("land") && j["land"].is_object()) {   // s013
+        const auto& ld = j["land"];
+        Land& L = v.land;
+        std::string st = "Ridged";
+        take(ld, "style", st);
+        L.style = st == "Rolling" ? LandStyle::Rolling : st == "Alien" ? LandStyle::Alien : LandStyle::Ridged;
+        double seed = L.seed;
+        take(ld, "seed", seed);
+        L.seed = static_cast<std::uint32_t>(std::clamp(seed, 0.0, 4294967295.0));
+        take(ld, "rough", L.rough);     L.rough = std::clamp(L.rough, 0.0, 1.0);
+        take(ld, "relief", L.relief);   L.relief = std::clamp(L.relief, 0.3, 3.0);
+        take(ld, "water", L.water);     L.water = std::clamp(L.water, 0.0, 0.9);
+        take(ld, "snow", L.snow);       L.snow = std::clamp(L.snow, 0.0, 1.0);
+        take(ld, "sun_az", L.sun_az);   L.sun_az = std::fmod(std::fmod(L.sun_az, 360.0) + 360.0, 360.0);
+        take(ld, "sun_el", L.sun_el);   L.sun_el = std::clamp(L.sun_el, -5.0, 89.0);
+        take(ld, "heading", L.heading); L.heading = std::fmod(std::fmod(L.heading, 360.0) + 360.0, 360.0);
+        take(ld, "pitch", L.pitch);     L.pitch = std::clamp(L.pitch, -80.0, 60.0);
+        take(ld, "haze", L.haze);       L.haze = std::clamp(L.haze, 0.0, 1.0);
+        take(ld, "follow", L.follow);   L.follow = std::clamp(L.follow, 0.0, 1.0);
+        take(ld, "photo_colours", L.photo_colours);
     }
     if (j.contains("blend") && j["blend"].is_object()) {   // s008
         const auto& bl = j["blend"];

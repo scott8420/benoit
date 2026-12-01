@@ -83,9 +83,13 @@ void ExplorerView::draw(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h) {
     const int sf = std::max(get_scale_factor(), 1);
     const double iw = m_image->w, ih = m_image->h;
     const core::Pt tl = core::to_plane(m_image_view, 0, 0, static_cast<int>(iw), static_cast<int>(ih));
-    const core::Pt at = core::to_pixel(now, tl.x, tl.y, w, h);
+    core::Pt at = core::to_pixel(now, tl.x, tl.y, w, h);
     // Device px of the old image -> logical px of the canvas now.
-    const double s = (m_image_view.span / ih) / (now.span / h);
+    double s = (m_image_view.span / ih) / (now.span / h);
+    if (now.family == core::Family::Landscape) {   // s013: a camera, not a plane: the last frame, as it was
+        at = {0, 0};
+        s = static_cast<double>(h) / ih;
+    }
 
     // s003 fix (Scott, s002 on Fedora: "GskCairoNode: out of memory"). A fast
     // wheel burst or a box zoom can move the view thousands of times between
@@ -190,7 +194,8 @@ void ExplorerView::request() {
         std::lock_guard lk(m_mx);
         const core::View v = shown();
         m_job = Job{v, w, h, ++m_gen, nullptr};
-        if ((v.trap.on || v.family == core::Family::Ifs || v.family == core::Family::Decode) && m_photo_source) m_job->photo = m_photo_source(v.trap.photo);
+        if ((v.trap.on || v.family == core::Family::Ifs || v.family == core::Family::Decode ||
+             v.family == core::Family::Landscape) && m_photo_source) m_job->photo = m_photo_source(v.trap.photo);
         m_cancel = true;   // whatever is in flight is stale now
     }
     m_cv.notify_one();
@@ -780,7 +785,7 @@ void ExplorerView::set_shown(std::optional<core::View> v) {
 void ExplorerView::draw_keys(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h) {
     const core::View now = m_doc.view();
     const auto& keys = now.track.keys;
-    if (keys.empty()) return;
+    if (keys.empty() || now.family == core::Family::Landscape) return;   // s013: no map to draw them on
     const auto px = [&](double x, double y) { return core::to_pixel(now, x, y, w, h); };
     const auto sane = [&](core::Pt p) { return std::fabs(p.x) < 1e5 && std::fabs(p.y) < 1e5; };
     cr->save();

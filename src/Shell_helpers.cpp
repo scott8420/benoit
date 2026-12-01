@@ -97,9 +97,12 @@ void Shell::sync_controls() {  // helper
     const bool dec = v.family == core::Family::Decode;
     m_decode_button.set_visible(dec);
     m_decode_panel.refresh(!v.trap.photo.empty() && m_photos.get(v.trap.photo));
+    const bool land = v.family == core::Family::Landscape;   // s013
+    m_land_button.set_visible(land);
+    m_land_panel.refresh(!v.trap.photo.empty() && m_photos.get(v.trap.photo));
     {   // s008
         const bool have = !v.trap.photo.empty() && m_photos.get(v.trap.photo);
-        m_blend_button.set_visible(have);
+        m_blend_button.set_visible(have && !land);
         if (!have && m_explorer.painting()) {
             m_explorer.set_painting(false);
             if (m_act_paint) m_act_paint->change_state(false);
@@ -108,11 +111,11 @@ void Shell::sync_controls() {  // helper
     }
     m_flight_panel.refresh(m_flying, m_flying ? fly_time() : 0.0, m_show_keys);   // s010
     // The chaos game has no iteration count; the decode has its own steps.
-    m_iterations.set_sensitive(!ifs && !dec);
-    m_auto_iter.set_sensitive(!ifs && !dec);
+    m_iterations.set_sensitive(!ifs && !dec && !land);
+    m_auto_iter.set_sensitive(!ifs && !dec && !land);
     // The decode is the photo's own colours: the palette has nothing to paint.
-    m_palette.set_visible(!dec);
-    m_palette_button.set_visible(!dec);
+    m_palette.set_visible(!dec && !land);
+    m_palette_button.set_visible(!dec && !land);
     refresh_maths();
     m_photo_panel.refresh(v.trap.photo.empty() ? std::string() : (m_photos.get(v.trap.photo) ? std::string() : m_photos.error(v.trap.photo)));
     // The field shows what the renderer uses -- the automatic count while
@@ -129,6 +132,11 @@ void Shell::update_status() {  // helper
     if (v.family == core::Family::Julia) s += "  c = " + cx_text(v.jr, v.ji, 4);
     // The IFS's x1 is its own home framing, not the Mandelbrot's 3 units.
     const bool framed = v.family == core::Family::Ifs || v.family == core::Family::Decode;
+    if (v.family == core::Family::Landscape) {   // s013: where the camera stands
+        s += std::format("   {} land   height {:.0f} m   facing {:.0f}\u00b0", core::land_style_name(v.land.style),
+                         v.span * 1000.0, v.land.heading);
+        if (m_photos.get(v.trap.photo)) s += "   from the photo";
+    } else
     s += "   " + mag_text(framed ? core::home_of(v).span / v.span : v.magnification());
     if (v.family == core::Family::Ifs)
         s += std::format("   {} map{}", v.ifs.maps.size(), v.ifs.maps.size() == 1 ? "" : "s");
@@ -139,7 +147,7 @@ void Shell::update_status() {  // helper
         else
             s += "   open a photo (Ctrl+Shift+O)";
     }
-    else if (v.trap.on && v.family != core::Family::Newton && m_photos.get(v.trap.photo)) s += "   photo trap";
+    else if (v.trap.on && v.family != core::Family::Newton && v.family != core::Family::Landscape && m_photos.get(v.trap.photo)) s += "   photo trap";
     if (v.blend.on && m_photos.get(v.trap.photo)) {
         const auto n = v.blend.strokes.size();
         s += n ? std::format("   blend, {} stroke{}", n, n == 1 ? "" : "s") : std::string("   blend");
@@ -151,7 +159,7 @@ void Shell::update_status() {  // helper
     }
     if (m_explorer.painting())
         s += std::format("   painting the {}", m_explorer.brush().fractal ? "fractal" : "photo");
-    if (m_hover && !m_flying) s += "   " + cx_text(m_hover->x, m_hover->y, digits_for(v.span));
+    if (m_hover && !m_flying && v.family != core::Family::Landscape) s += "   " + cx_text(m_hover->x, m_hover->y, digits_for(v.span));
     if (!m_explorer.cpu_active())  s += "   GPU";
     else if (m_render_ms > 0)      s += std::format("   CPU {:.0f} ms", m_render_ms);
     if (!m_said.empty()) s += "   ·   " + m_said;

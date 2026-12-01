@@ -27,6 +27,7 @@
 #include "core/Flight.hpp"
 #include "core/Fractal.hpp"
 #include "core/Ifs.hpp"
+#include "core/Land.hpp"
 #include "core/Palette.hpp"
 #include "core/Trap.hpp"
 #include "core/Undo.hpp"
@@ -70,6 +71,7 @@ struct View {
     DecodeParams decode;                         // s007: the fractal decode (frame: ifs.frame_h)
     Blend       blend;                           // s008: the photo over the fractal, and its mask
     Track       track;                           // s010: the flight's keyframes
+    Land        land;                            // s013: the landscape (centre = where the camera stands, span = its height)
     bool operator==(const View&) const = default;
 
     double magnification() const { return 3.0 / span; }
@@ -219,6 +221,13 @@ bool track_loop(DocJournal& j, Document& d, bool on);
 bool track_clear(DocJournal& j, Document& d);
 // A random tour (random_track) in place of the keys: one step, "Random flight".
 bool track_random(DocJournal& j, Document& d, std::uint64_t seed);
+// s013 -- the landscape. Each control is a step; slider drags merge per
+// control ("land<name>"). land_new_seed draws a new world (one step).
+bool land_style(DocJournal& j, Document& d, LandStyle s);
+bool land_seed(DocJournal& j, Document& d, std::uint32_t seed);
+// name: rough, relief, water, snow, sun_az, sun_el, heading, pitch, haze, follow
+bool land_set(DocJournal& j, Document& d, const std::string& name, double value);
+bool land_photo_colours(DocJournal& j, Document& d, bool on);
 // Jump the view to key i (a step: "Go to key 3").
 bool track_go_to(DocJournal& j, Document& d, std::size_t i);
 // s006: all the maps at once (Auto-fit); refused if they would not draw.

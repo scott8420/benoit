@@ -59,10 +59,12 @@ add_library(benoit_core STATIC
     src/core/Blend.cpp
     src/core/Export.cpp
     src/core/Flight.cpp
+    # s013: fractal landscapes -- terrain, the photo as reference, the renderer.
+    src/core/Land.cpp
 )
 # The escape-time loop is the app's hot path: optimise those two files even in
 # the default Debug build, so exploring stays quick without a Release build.
-set_source_files_properties(src/core/Fractal.cpp src/core/Render.cpp src/core/Trap.cpp src/core/Ifs.cpp src/core/Pifs.cpp src/core/Blend.cpp
+set_source_files_properties(src/core/Fractal.cpp src/core/Render.cpp src/core/Trap.cpp src/core/Ifs.cpp src/core/Pifs.cpp src/core/Blend.cpp src/core/Land.cpp
     PROPERTIES COMPILE_OPTIONS "-O2")
 # std::jthread in the renderer.
 find_package(Threads REQUIRED)
@@ -126,6 +128,7 @@ add_executable(benoit
     # s006: the IFS family's popover, and the maths pages (the left drawer).
     src/IfsPanel.cpp
     src/DecodePanel.cpp
+    src/LandPanel.cpp
     src/BlendPanel.cpp
     src/ExportDialog.cpp
     src/FlightPanel.cpp

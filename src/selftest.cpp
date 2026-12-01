@@ -1266,6 +1266,110 @@ int main() {
     }
 
     {
+        std::cout << "\n-- s013: landscape --\n";
+        using core::LandStyle;
+        // A painted test card: blue sky over a green hill whose crest runs
+        // from high on the left (row 0.25) to low on the right (row 0.55).
+        core::Image card; card.w = 320; card.h = 200;
+        card.px.resize(static_cast<std::size_t>(card.w) * card.h);
+        const auto crest = [](double u) { return 0.25 + 0.30 * u; };
+        for (int y = 0; y < card.h; ++y)
+            for (int x = 0; x < card.w; ++x) {
+                const bool sky = static_cast<double>(y) / card.h < crest(static_cast<double>(x) / card.w);
+                card.px[static_cast<std::size_t>(y) * card.w + x] =
+                    sky ? core::pack({90, 150, 230}) : core::pack({60, 120, 40});
+            }
+        const auto sk = core::skyline(card, 64);
+        double worst = 0;
+        for (int c = 4; c < 60; ++c) worst = std::max(worst, std::fabs(sk[c] - crest((c + 0.5) / 64.0)));
+        check("skyline: found where the sky meets the hill (within 4%)", worst < 0.04);
+        const auto lc = core::photo_colours(card);
+        check("photo colours: the sky is the photo's blue, the near land its green",
+              lc.sky_top.b > 200 && lc.sky_top.r < 120 && lc.grass.g > lc.grass.r && lc.grass.g > lc.grass.b);
+
+        core::Land L;
+        const core::Terrain a = core::build_terrain(L, nullptr, 256);
+        const core::Terrain b = core::build_terrain(L, nullptr, 256);
+        check("terrain: the same seed builds the same land", a.h == b.h);
+        core::Land L2 = L; L2.seed = 2;
+        check("terrain: another seed builds another", core::build_terrain(L2, nullptr, 256).h != a.h);
+        check("terrain: it repeats (no edge to fall off)",
+              std::fabs(a.height(0.3, 0.7) - a.height(0.3 + core::kLandWorld, 0.7 - core::kLandWorld)) < 1e-9);
+        check("terrain: home is a valley floor, under a fifth of the peaks", a.height(0, 0) < 0.2 * a.hmax);
+        core::Land rough = L, smooth = L;
+        rough.rough = 1.0; smooth.rough = 0.0;
+        const auto bumpiness = [](const core::Terrain& t) {   // mean step between neighbours
+            double s = 0;
+            for (int i = 0; i + 1 < t.n; ++i) s += std::fabs(t.h[static_cast<std::size_t>(100) * t.n + i + 1] - t.h[static_cast<std::size_t>(100) * t.n + i]);
+            return s / t.n;
+        };
+        check("terrain: rougher land has more small-scale relief",
+              bumpiness(core::build_terrain(rough, nullptr, 256)) > 1.3 * bumpiness(core::build_terrain(smooth, nullptr, 256)));
+        core::Land al = L; al.style = LandStyle::Alien;
+        const auto at = core::build_terrain(al, nullptr, 256);
+        int flat = 0;   // mesas: many neighbours at exactly the same height band
+        for (int i = 0; i + 1 < at.n; ++i)
+            flat += std::fabs(at.h[static_cast<std::size_t>(50) * at.n + i + 1] - at.h[static_cast<std::size_t>(50) * at.n + i]) < 1e-3;
+        check("terrain: Alien is terraced (flat tops)", flat > at.n / 3);
+
+        // The camera.
+        core::View v = core::home_of(core::View{}, core::Family::Landscape);
+        check("landscape: home stands at the origin, 250 m up, facing north",
+              v.cx == 0 && v.cy == 0 && v.span == 0.25 && v.land.heading == 0);
+        const core::View fw = core::panned_by(v, 0, 100, 800, 600);
+        check("landscape: dragging down walks forward (north)", fw.cy > v.cy && std::fabs(fw.cx - v.cx) < 1e-12);
+        core::View east = v; east.land.heading = 90;
+        const core::View fe = core::panned_by(east, 0, 100, 800, 600);
+        check("landscape: ... facing east, it walks east", fe.cx > east.cx && std::fabs(fe.cy - east.cy) < 1e-12);
+        const core::View up = core::zoomed_at(v, 10, 10, 800, 600, 0.5);
+        check("landscape: the wheel climbs, and only climbs", up.span == 0.5 && up.cx == v.cx && up.cy == v.cy);
+        check("landscape: no box zoom in a world", core::boxed(v, 10, 10, 300, 200, 800, 600, false) == v);
+        check("landscape: drawn by the CPU", !core::fp32_can_draw(v, 600));
+
+        // Pictures.
+        const auto t = core::land_terrain(v.land, nullptr);
+        const core::Rgb skyc = core::land_sample(v, *t, 400, 300, 200, 5);
+        check("render: the top of the frame is sky (blue)", skyc.b > skyc.r && skyc.b > 150);
+        core::View down = v; down.land.pitch = -60;
+        const core::Rgb gnd = core::land_sample(down, *t, 400, 300, 200, 290);
+        check("render: looking down, the bottom is land, not sky", !(gnd.b > gnd.r + 40 && gnd.b > 150));
+        core::View dusk = v; dusk.land.sun_el = 2; dusk.land.sun_az = 0;   // the sun ahead, on the horizon
+        const core::Rgb glow = core::land_sample(dusk, *t, 400, 300, 200, 50);
+        const core::Rgb noon = core::land_sample(v, *t, 400, 300, 200, 50);
+        check("render: a low sun ahead warms the sky", glow.r > noon.r);
+        core::Image whole, tiled;
+        core::LandRenderOptions lo;
+        core::render_land(v, 160, 100, 0, 0, 160, 100, whole, lo);
+        core::render_land(v, 160, 100, 40, 30, 50, 40, tiled, lo);
+        bool same = true;
+        for (int y = 0; y < 40; ++y) for (int x = 0; x < 50; ++x) same &= tiled.at(x, y) == whole.at(40 + x, 30 + y);
+        check("render: a tile of the frame is that part of the whole (export)", same);
+
+        // The photo as a reference: its skyline, high on the left and low on
+        // the right, becomes the land's.
+        core::Land pl = v.land; pl.follow = 1.0; pl.water = 0; pl.snow = 1;
+        const auto pt = core::land_terrain(pl, &card);
+        core::View pv = v; pv.land = pl;
+        const auto land_row = [&](int x) {   // first row from the top that is not sky
+            for (int y = 0; y < 200; ++y) {
+                const core::Rgb c = core::land_sample(pv, *pt, 320, 200, x, y);
+                if (!(c.b > 170 && c.b > c.g + 25)) return y;
+            }
+            return 200;
+        };
+        const int left = land_row(60), right = land_row(260);
+        std::cout << "  (photo skyline: land starts at row " << left << " on the left, " << right << " on the right)\n";
+        check("photo: the land's skyline follows the photo's (higher on the left)", left + 15 < right);
+        check("photo: its colours paint the world", pt->colours.sky_top == lc.sky_top);
+
+        // Saved work.
+        core::View sv = v;
+        sv.land.style = LandStyle::Alien; sv.land.seed = 1234; sv.land.water = 0.4; sv.land.heading = 33; sv.land.photo_colours = false;
+        const auto back = core::decode_view(core::encode_view(sv));
+        check("bundle: the landscape comes back", back && back->land == sv.land && back->family == core::Family::Landscape);
+    }
+
+    {
         std::cout << "\n-- s005: the .benoit bundle --\n";
         namespace fs = std::filesystem;
         using core::View;

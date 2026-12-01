@@ -102,8 +102,18 @@ bool export_tiles(const View& v, const ExportOptions& opt,
             const int x0 = tx * kExportTile, y0 = ty * kExportTile;
             const int tw = std::min(kExportTile, opt.w - x0), th = std::min(kExportTile, opt.h - y0);
             // The tile's samples: the same tile of a picture ss times bigger.
-            const View tv = tile_view(v, opt.w * ss, opt.h * ss, x0 * ss, y0 * ss, tw * ss, th * ss);
             Image piece;
+            if (v.family == Family::Landscape) {
+                // s013: a camera, not a plane -- the same frame, only part of it.
+                LandRenderOptions lo;
+                lo.threads = opt.threads; lo.cancel = opt.cancel; lo.photo = opt.photo;
+                if (!render_land(v, opt.w * ss, opt.h * ss, x0 * ss, y0 * ss, tw * ss, th * ss, piece, lo)) return false;
+                sink(x0, y0, downsampled(piece, ss));
+                ++done;
+                if (opt.progress) opt.progress(static_cast<double>(done) / total);
+                continue;
+            }
+            const View tv = tile_view(v, opt.w * ss, opt.h * ss, x0 * ss, y0 * ss, tw * ss, th * ss);
             if (!render(tv, tw * ss, th * ss, piece, ro)) return false;
             finish(tv, piece);
             sink(x0, y0, downsampled(piece, ss));

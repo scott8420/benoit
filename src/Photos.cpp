@@ -25,6 +25,9 @@ std::shared_ptr<const core::Image> load(const std::string& path, std::string& er
         return nullptr;
     }
     if (!pb || pb->get_width() <= 0 || pb->get_height() <= 0) { err = "not a picture"; return nullptr; }
+    // s013: a phone stores the picture as the sensor saw it plus an EXIF
+    // orientation tag; turn it the way the camera was held.
+    if (auto turned = pb->apply_embedded_orientation()) pb = turned;
     const int w0 = pb->get_width(), h0 = pb->get_height();
     const double k = std::min(1.0, static_cast<double>(Photos::kMaxSide) / std::max(w0, h0));
     if (k < 1.0) {

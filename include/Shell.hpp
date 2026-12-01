@@ -6,6 +6,7 @@
 #include "PaletteEditor.hpp"
 #include "IfsPanel.hpp"
 #include "DecodePanel.hpp"
+#include "LandPanel.hpp"
 #include "BlendPanel.hpp"
 #include "FlightPanel.hpp"
 #include "PhotoPanel.hpp"
@@ -161,6 +162,8 @@ private:
     IfsPanel            m_ifs_panel{m_doc, m_journal};
     widgets::MenuButton m_decode_button;       // s007: shows while the family is Fractal decode
     DecodePanel         m_decode_panel{m_doc, m_journal};
+    widgets::MenuButton m_land_button;         // s013: shows while the family is Landscape
+    LandPanel           m_land_panel{m_doc, m_journal};
     widgets::MenuButton m_blend_button;        // s008: shows while there is a photo
     BlendPanel          m_blend_panel{m_doc, m_journal};
     widgets::MenuButton m_flight_button;       // s010: the flight

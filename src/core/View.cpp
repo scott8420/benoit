@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <numbers>
 
 namespace benoit::core {
 
@@ -29,6 +30,8 @@ View home_of(const View& v, Family f) {
     case Family::Newton:      h.cx = 0.0;   h.cy = 0.0;  h.span = 3.0; break;
     case Family::Ifs:
     case Family::Decode:      h.cx = 0.0;   h.cy = 0.0;  h.span = 1.1 * std::max(v.ifs.frame_h, 0.7); break;
+    case Family::Landscape:   // the camera at the map's origin, looking north, a little above the ground
+        h.cx = 0.0; h.cy = 0.0; h.span = 0.25; h.land.heading = 0; h.land.pitch = -4; break;
     }
     return h;
 }
@@ -53,6 +56,10 @@ Pt to_pixel(const View& v, double x, double y, int w, int h) {
 
 View zoomed_at(View v, double px, double py, int w, int h, double factor) {
     if (!(factor > 0)) return v;
+    if (v.family == Family::Landscape) {   // s013: the wheel climbs and dives
+        v.span = std::clamp(v.span / factor, kMinAltitude, kMaxAltitude);
+        return v;
+    }
     const Pt at = to_plane(v, px, py, w, h);
     const double span = std::clamp(v.span / factor, kMinSpan, kMaxSpan);
     if (span == v.span) return v;
@@ -66,6 +73,16 @@ View zoomed_at(View v, double px, double py, int w, int h, double factor) {
 
 View panned_by(View v, double dx, double dy, int w, int h) {
     (void)w;
+    if (v.family == Family::Landscape) {
+        // s013: grab the ground -- drag down walks forward, drag right moves
+        // left -- in the camera's own directions, faster the higher it is.
+        const double k = 4.0 * std::max(v.span, 0.03) / std::max(h, 1);
+        const double hd = v.land.heading * std::numbers::pi / 180.0;
+        const double fwd = dy * k, side = -dx * k;
+        v.cx += std::sin(hd) * fwd + std::cos(hd) * side;
+        v.cy += std::cos(hd) * fwd - std::sin(hd) * side;
+        return v;
+    }
     const double k = v.span / std::max(h, 1);
     v.cx -= dx * k;
     v.cy += dy * k;
@@ -75,6 +92,7 @@ View panned_by(View v, double dx, double dy, int w, int h) {
 View boxed(View v, double x0, double y0, double x1, double y1, int w, int h, bool out) {
     const double bw = std::fabs(x1 - x0), bh = std::fabs(y1 - y0);
     if (bw < kMinBox || bh < kMinBox || w <= 0 || h <= 0) return v;
+    if (v.family == Family::Landscape) return v;   // s013: no box in a world
     const double bx = 0.5 * (x0 + x1), by = 0.5 * (y0 + y1);
     if (!out) {
         const Pt c = to_plane(v, bx, by, w, h);
@@ -94,7 +112,7 @@ View boxed(View v, double x0, double y0, double x1, double y1, int w, int h, boo
 
 bool fp32_can_draw(const View& v, int h_px) {
     if (h_px <= 0) return false;
-    if (v.family == Family::Ifs || v.family == Family::Decode) return false;   // s006/7: the CPU's
+    if (v.family == Family::Ifs || v.family == Family::Decode || v.family == Family::Landscape) return false;   // s006/7/13: the CPU's
     const double pixel = v.span / h_px;
     const double at = std::max({1.0, std::fabs(v.cx), std::fabs(v.cy), std::fabs(v.jr), std::fabs(v.ji)});
     if (pixel < 4e-7 * at) return false;
@@ -288,6 +306,40 @@ bool decode_iterations(DocJournal& j, Document& d, int n) {
     View v = d.view();
     v.decode.iterations = std::clamp(n, kMinDecodeIter, kMaxDecodeIter);
     return write(j, d, "Decode steps", v, "decodeiter");
+}
+
+bool land_style(DocJournal& j, Document& d, LandStyle s) {
+    View v = d.view();
+    v.land.style = s;
+    return write(j, d, std::string(land_style_name(s)) + " land", v);
+}
+bool land_seed(DocJournal& j, Document& d, std::uint32_t seed) {
+    View v = d.view();
+    v.land.seed = seed;
+    return write(j, d, "New land", v);
+}
+bool land_set(DocJournal& j, Document& d, const std::string& name, double x) {
+    View v = d.view();
+    Land& L = v.land;
+    if (!std::isfinite(x)) return false;
+    std::string label;
+    if (name == "rough")        { L.rough  = std::clamp(x, 0.0, 1.0);   label = "Roughness"; }
+    else if (name == "relief")  { L.relief = std::clamp(x, 0.3, 3.0);   label = "Mountain height"; }
+    else if (name == "water")   { L.water  = std::clamp(x, 0.0, 0.9);   label = "Water level"; }
+    else if (name == "snow")    { L.snow   = std::clamp(x, 0.0, 1.0);   label = "Snow line"; }
+    else if (name == "sun_az")  { L.sun_az = std::fmod(std::fmod(x, 360.0) + 360.0, 360.0); label = "Sun direction"; }
+    else if (name == "sun_el")  { L.sun_el = std::clamp(x, -5.0, 89.0); label = "Sun height"; }
+    else if (name == "heading") { L.heading = std::fmod(std::fmod(x, 360.0) + 360.0, 360.0); label = "Turn"; }
+    else if (name == "pitch")   { L.pitch  = std::clamp(x, -80.0, 60.0); label = "Look up / down"; }
+    else if (name == "haze")    { L.haze   = std::clamp(x, 0.0, 1.0);   label = "Haze"; }
+    else if (name == "follow")  { L.follow = std::clamp(x, 0.0, 1.0);   label = "Follow the photo"; }
+    else return false;
+    return write(j, d, label, v, "land" + name);
+}
+bool land_photo_colours(DocJournal& j, Document& d, bool on) {
+    View v = d.view();
+    v.land.photo_colours = on;
+    return write(j, d, on ? "Colours from the photo" : "Natural colours", v);
 }
 
 bool blend_on(DocJournal& j, Document& d, bool on) {
@@ -497,6 +549,10 @@ const std::vector<Verb>& verbs() {
              zoom_at(j, d, 300, 200, W, H, 3.0); track_add_key(j, d); home(j, d); track_go_to(j, d, 0); }},
         {"track_random",   [](DocJournal& j, Document& d) { track_random(j, d, 42); }},
         {"track_clear",    [](DocJournal& j, Document& d) { track_add_key(j, d); track_clear(j, d); }},
+        {"land_style",     [](DocJournal& j, Document& d) { set_family(j, d, Family::Landscape); land_style(j, d, LandStyle::Alien); }},
+        {"land_seed",      [](DocJournal& j, Document& d) { land_seed(j, d, 77); }},
+        {"land_set",       [](DocJournal& j, Document& d) { land_set(j, d, "water", 0.4); land_set(j, d, "water", 0.45); }},
+        {"land_photo_colours", [](DocJournal& j, Document& d) { land_photo_colours(j, d, false); }},
         {"home",           [](DocJournal& j, Document& d) { zoom_at(j, d, 0, 0, W, H, 4.0); home(j, d); }},
     };
     return table;

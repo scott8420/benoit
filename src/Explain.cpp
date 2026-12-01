@@ -141,6 +141,30 @@ const char* kDecode =
     "<i>Fine</i> blocks keep the likeness; <i>Coarse</i> blocks leave more to the "
     "rules and invent more.\n\n";
 
+const char* kLand =
+    "<b>Landscape: fractal terrain</b>\n"
+    "<span font_family='serif' size='large'>h(x) = Σ gᵏ · noise(2ᵏ x)</span>\n\n"
+    "Real mountains are rough at every scale: a ridge has smaller ridges on it, and "
+    "those have smaller ones still. Mandelbrot modelled this with <i>fractional "
+    "Brownian motion</i>: add up smooth random bumps, each octave twice as fine and "
+    "g times as tall as the last. g is the <i>roughness</i>. Near ½ gives gentle "
+    "downs; nearer 1 gives craggy rock, because the small scales count almost as "
+    "much as the big ones. The fractal dimension of the surface is 3 + log₂ g.\n\n"
+    "<b>Ridged.</b> Ken Musgrave's <i>ridged multifractal</i> takes 1 − |noise|, "
+    "squared, so ridges form where the noise crosses zero. Each octave is also "
+    "weighted by the one before, so crests stay sharp and valleys stay smooth, the "
+    "way erosion leaves them. <i>Alien</i> cuts that land into terraces, giving "
+    "mesas and cliffs. Loren Carpenter grew a planet like this for the Genesis "
+    "sequence of <i>Star Trek II</i> (1982).\n\n"
+    "<b>Seeing it.</b> Each pixel sends a ray from the camera and marches it until it "
+    "meets the ground. The ground is shaded by the sun, with a shadow ray towards "
+    "it. Then the air is laid over the distance, thicker low down. That haze is what "
+    "makes far hills look far. Water is a mirror held at the water level.\n\n"
+    "<b>The photo as a reference.</b> Benoit finds the photo's skyline, the line "
+    "where sky gives way to land, and raises a range of mountains in front of Home. "
+    "Their crests stand where the photo's do. The sky, haze, rock and grass take the "
+    "photo's colours. Every detail is the fractal's own.\n\n";
+
 const char* kTrap =
     "<b>Weaving in a photo: the orbit trap</b>\n\n"
     "An orbit visits a string of points z₁, z₂, z₃, … Lay the photo on the plane as "
@@ -206,8 +230,10 @@ std::string maths_markup(core::Family f) {
     case core::Family::Newton:      s = kNewton;      break;
     case core::Family::Ifs:         s = kIfs;         break;
     case core::Family::Decode:      s = kDecode;      break;
+    case core::Family::Landscape:   s = kLand;        break;
     }
-    if (f != core::Family::Ifs && f != core::Family::Newton && f != core::Family::Decode) s += kTrap;
+    if (f != core::Family::Ifs && f != core::Family::Newton && f != core::Family::Decode &&
+        f != core::Family::Landscape) s += kTrap;
     s += kChaos;
     s += kNature;
     return s;
