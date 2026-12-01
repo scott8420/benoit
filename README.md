@@ -7,7 +7,7 @@ fractal-decode rebuild, masking where the fractal takes over.
 
 Named for Benoit Mandelbrot. gtkmm 4 / C++23, started from the Cairn seed.
 
-**Status:** s013 -- the explorer: Mandelbrot, Julia, Burning Ship, Tricorn,
+**Status:** s014 -- the explorer: Mandelbrot, Julia, Burning Ship, Tricorn,
 Multibrot³ and Newton, drawn live on the GPU (the CPU past single
 precision). Drag to pan, scroll to zoom, Shift/Ctrl+drag a box to zoom in/out,
 hover the Mandelbrot to preview its Julia sets, right-click to open one, edit
@@ -30,7 +30,9 @@ s012: flights export as 16:9 H.264 (720p, 1080p or 4K) at a chosen quality.
 s013: Landscape -- fractal terrain (rolling hills, ridged mountains, alien
 mesas) seen from a camera you walk and fly, with sun, shadows, haze, water
 and snow; open a photo and its skyline shapes the mountains and its light
-colours the world.
+colours the world. s014: people -- Shift+click the land to stand a traveller,
+a walker or the photo's own person (rebuilt from its fractal rules) there,
+lit and shadowed by the land's sun.
 
 ## Build
 

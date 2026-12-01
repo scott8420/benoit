@@ -16,6 +16,7 @@
 #include <gtkmm/popover.h>
 #include <gtkmm/switch.h>
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -26,7 +27,11 @@ class LandPanel : public Gtk::Popover {
 public:
     LandPanel(core::Document& doc, core::DocJournal& journal);
     ~LandPanel() override;
-    void refresh(bool have_photo);
+    void refresh(bool have_photo, int selected_figure = -1);
+    // s014: the kind Shift+click places; the selection changes from here
+    // (Remove) go back to the canvas.
+    core::FigureKind figure_kind() const;
+    void set_on_select(std::function<void(int)> f) { m_on_select = std::move(f); }
 
 private:
     struct Slider { std::string key; widgets::Scale* scale; double scale_by; };
@@ -40,6 +45,13 @@ private:
     widgets::Box      m_photo_box;
     Gtk::Switch       m_colours;
     widgets::Label    m_hint;
+    // s014: people
+    widgets::DropDown m_kind;
+    widgets::Scale    m_fig_size;
+    widgets::Label    m_fig_text;
+    widgets::Button   m_fig_mirror, m_fig_remove, m_fig_clear;
+    int               m_sel = -1;
+    std::function<void(int)> m_on_select;
     Gtk::Box* slider(const char* label, const std::string& key, double lo, double hi, double step,
                      double scale_by, const char* tip);
 };

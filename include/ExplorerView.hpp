@@ -74,6 +74,11 @@ public:
     int  selected_map() const { return m_sel; }
     void select_map(int i);
     void set_on_selection(std::function<void()> f) { m_on_selection = std::move(f); }
+    // s014: Shift+click on a landscape places a figure of this kind; the
+    // figure last placed or dragged is "selected" (the panel's size acts on it).
+    void set_figure_kind(std::function<core::FigureKind()> f) { m_figure_kind = std::move(f); }
+    int  selected_figure() const { return m_fig_sel; }
+    void select_figure(int i) { m_fig_sel = i; if (m_on_selection) m_on_selection(); }
 
     // s008: BLEND / MASK. With the view's blend on, the photo is drawn over
     // the picture in its frame (core::blend_layer), see-through where the
@@ -137,7 +142,7 @@ private:
     // What the primary-button drag is doing, decided at press by the
     // modifiers: plain = pan (s002), Shift = box in, Ctrl = box out (s003).
     // Not Alt: GNOME may take Alt/Super+drag to move the window.
-    enum class Drag { None, Pan, BoxIn, BoxOut, MapMove, MapScale, MapTurn, Paint };
+    enum class Drag { None, Pan, BoxIn, BoxOut, MapMove, MapScale, MapTurn, Paint, Figure };
     Drag   m_drag = Drag::None;
     double m_bx0 = 0, m_by0 = 0, m_bx1 = 0, m_by1 = 0;   // the box, logical px
     void   draw_box(const Cairo::RefPtr<Cairo::Context>& cr);
@@ -157,6 +162,10 @@ private:
     double m_px0 = 0, m_py0 = 0;         // the press point
     std::shared_ptr<const core::Image> m_edit_photo;   // the faint photo being painted
     std::function<void()> m_on_selection;
+    std::function<core::FigureKind()> m_figure_kind;   // s014
+    int  m_fig_sel = -1;
+    core::Figure m_fig0;
+    std::shared_ptr<const core::Image> land_photo() const;
 
     // Blend / mask (s008).
     void   draw_blend(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h);

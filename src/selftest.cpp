@@ -1295,7 +1295,7 @@ int main() {
         check("terrain: another seed builds another", core::build_terrain(L2, nullptr, 256).h != a.h);
         check("terrain: it repeats (no edge to fall off)",
               std::fabs(a.height(0.3, 0.7) - a.height(0.3 + core::kLandWorld, 0.7 - core::kLandWorld)) < 1e-9);
-        check("terrain: home is a valley floor, under a fifth of the peaks", a.height(0, 0) < 0.2 * a.hmax);
+        check("terrain: home is a valley floor, under a third of the peaks", a.height(0, 0) < 0.34 * a.hmax);
         core::Land rough = L, smooth = L;
         rough.rough = 1.0; smooth.rough = 0.0;
         const auto bumpiness = [](const core::Terrain& t) {   // mean step between neighbours
@@ -1367,6 +1367,83 @@ int main() {
         sv.land.style = LandStyle::Alien; sv.land.seed = 1234; sv.land.water = 0.4; sv.land.heading = 33; sv.land.photo_colours = false;
         const auto back = core::decode_view(core::encode_view(sv));
         check("bundle: the landscape comes back", back && back->land == sv.land && back->family == core::Family::Landscape);
+    }
+
+    {
+        std::cout << "\n-- s014: people --\n";
+        using core::FigureKind;
+        const auto trav = core::figure_sprite(FigureKind::Traveller, nullptr);
+        const auto walk = core::figure_sprite(FigureKind::Walking, nullptr);
+        check("figures: drawn ones need no photo", trav && walk && core::figure_sprite(FigureKind::Standing, nullptr));
+        check("figures: the photo's person needs a photo", !core::figure_sprite(FigureKind::Photo, nullptr));
+        check("figures: solid in the middle, clear at the corners",
+              trav->alpha(0.5, 0.5) > 0.9 && trav->alpha(0.02, 0.98) < 0.05 && walk->alpha(0.5, 0.7) > 0.9);
+        const auto width_at = [](const core::Sprite& sp, double v) {
+            int n = 0;
+            for (int i = 0; i < 100; ++i) n += sp.alpha(i / 99.0, v) > 0.5;
+            return n;
+        };
+        check("figures: the traveller's cloak widens to the ground", width_at(*trav, 0.15) > width_at(*trav, 0.75));
+        check("figures: the walker's feet are apart", width_at(*walk, 0.03) >= 2 && walk->alpha(0.5, 0.03) < 0.5);
+
+        // A test photo: a red person (head and body) against a pale wall.
+        core::Image ph; ph.w = 200; ph.h = 300; ph.px.resize(200 * 300);
+        for (int y = 0; y < 300; ++y)
+            for (int x = 0; x < 200; ++x) {
+                const double bx = (x - 100) / 45.0, by = (y - 190) / 110.0, hx = (x - 100) / 25.0, hy = (y - 70) / 30.0;
+                const bool on = bx * bx + by * by < 1 || hx * hx + hy * hy < 1;
+                ph.px[static_cast<std::size_t>(y) * 200 + x] = on ? core::pack({170, 40, 35}) : core::pack({215, 210, 190});
+            }
+        const auto me = core::figure_sprite(FigureKind::Photo, &ph);
+        check("photo's person: cut out of the photo", me && !me->empty());
+        if (me) {
+            std::cout << "  (person: " << me->w << " x " << me->h << ", aspect " << me->aspect() << ")\n";
+            check("photo's person: the person's shape (90 x 260 px: ~0.35 wide)", me->aspect() > 0.3 && me->aspect() < 0.4);
+            check("photo's person: the head is there, the wall beside it is not",
+                  me->alpha(0.5, 0.88) > 0.5 && me->alpha(0.05, 0.88) < 0.5);
+        }
+        check("figures: placed life size near by (1.8 m)", core::figure_size_for(0.02) == 0.0018);
+        check("figures: ... and a 25th of the frame far off", std::fabs(core::figure_size_for(1.0) - 2 * std::tan(25 * 3.14159265358979 / 180) / 25) < 1e-6);
+
+        // Standing in the land.
+        core::View v = core::home_of(core::View{}, core::Family::Landscape);
+        v.span = 0.004; v.land.pitch = 0; v.land.follow = 0;
+        double gx = 0, gy = 0;
+        const bool picked = core::land_pick(v, 400, 300, 200, 230, gx, gy);
+        check("pick: a pixel below the horizon finds the land ahead", picked && gy > 0);
+        core::Figure f; f.kind = FigureKind::Standing; f.x = gx; f.y = gy;
+        f.size = std::hypot(gx - v.cx, gy - v.cy) * 2 * std::tan(25 * 3.14159265358979 / 180) / 6;   // a sixth of the frame
+        core::View with = v; with.land.figures.push_back(f);
+        const auto t = core::land_terrain(v.land, nullptr);
+        // The figure's middle: a little above the picked pixel.
+        int hit_y = -1;
+        for (int y = 229; y > 150 && hit_y < 0; --y)
+            if (core::figure_at(with, 400, 300, 200, y) == 0) hit_y = y;
+        check("pick: the figure is found where it stands", hit_y > 0);
+        if (hit_y > 0) {
+            const core::Rgb a = core::land_sample(v, *t, 400, 300, 200, hit_y - 30);
+            const core::Rgb b = core::land_sample(with, *t, 400, 300, 200, hit_y - 30);
+            std::cout << "  (feet at row " << hit_y << "; land " << int(a.r) << "," << int(a.g) << "," << int(a.b)
+                      << " -> figure " << int(b.r) << "," << int(b.g) << "," << int(b.b) << ")\n";
+            check("render: the figure is drawn over the land", std::abs(a.r - b.r) + std::abs(a.g - b.g) + std::abs(a.b - b.b) > 30);
+        }
+        core::View away = with; away.land.heading = 180;
+        check("render: turn round and it is not there", core::figure_at(away, 400, 300, 200, hit_y > 0 ? hit_y : 200) < 0);
+        // Shadow: with the sun low behind the figure, the ground in front of it darkens.
+        core::View lit = with; lit.land.sun_az = 0; lit.land.sun_el = 12;   // the sun ahead: the shadow falls towards us
+        core::View bare = lit; bare.land.figures.clear();
+        int darker = 0;
+        for (int y = 231; y < 300; y += 2)
+            for (int x = 180; x <= 220; x += 4) {
+                const core::Rgb p = core::land_sample(lit, *t, 400, 300, x, y), q = core::land_sample(bare, *t, 400, 300, x, y);
+                darker += p.r + p.g + p.b + 15 < q.r + q.g + q.b;
+            }
+        check("render: the figure casts a shadow on the ground", darker > 3);
+
+        // Saved work.
+        core::View sv = with; sv.land.figures.push_back({FigureKind::Photo, 0.2, 0.3, 0.05, true});
+        const auto back = core::decode_view(core::encode_view(sv));
+        check("bundle: the figures come back", back && back->land.figures == sv.land.figures);
     }
 
     {

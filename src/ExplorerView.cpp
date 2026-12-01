@@ -175,6 +175,10 @@ bool ExplorerView::cancel_drag() {
         m_drag = Drag::None;
         core::doc::stroke_cancel(m_journal);   // the stroke goes, no step
         return true;
+    case Drag::Figure:
+        m_drag = Drag::None;
+        core::doc::figure_drag_cancel(m_journal);   // the figure goes back, no step
+        return true;
     case Drag::BoxIn: case Drag::BoxOut:
         m_drag = Drag::None;
         queue_draw();
@@ -183,6 +187,11 @@ bool ExplorerView::cancel_drag() {
         return false;
     }
     return false;
+}
+
+std::shared_ptr<const core::Image> ExplorerView::land_photo() const {
+    const core::View v = m_doc.view();
+    return m_photo_source && !v.trap.photo.empty() ? m_photo_source(v.trap.photo) : nullptr;
 }
 
 // ── the worker ─────────────────────────────────────────────────────────────
@@ -288,6 +297,33 @@ void ExplorerView::build_input() {
             }
             return;
         }
+        if (m_doc.view().family == core::Family::Landscape) {   // s014: figures
+            const core::View v = m_doc.view();
+            const auto photo = land_photo();
+            if (shift) {   // place one where the land is under the pointer
+                double gx = 0, gy = 0;
+                if (core::land_pick(v, view_w(), view_h(), x, y, gx, gy, photo.get())) {
+                    core::Figure f;
+                    f.kind = m_figure_kind ? m_figure_kind() : core::FigureKind::Traveller;
+                    if (f.kind == core::FigureKind::Photo && !core::figure_sprite(f.kind, photo.get()))
+                        f.kind = core::FigureKind::Traveller;   // no photo (or no subject in it)
+                    f.x = gx; f.y = gy;
+                    f.size = core::figure_size_for(std::hypot(gx - v.cx, gy - v.cy));
+                    const int i = core::doc::figure_add(m_journal, m_doc, f);
+                    if (i >= 0) select_figure(i);
+                }
+                m_drag = Drag::None;
+                return;
+            }
+            const int i = core::figure_at(v, view_w(), view_h(), x, y, photo.get());
+            if (i >= 0) {
+                select_figure(i);
+                m_fig0 = v.land.figures[static_cast<std::size_t>(i)];
+                m_drag = Drag::Figure;
+                core::doc::figure_drag_begin(m_journal);
+                return;
+            }
+        }
         if (shift || ctrl) {
             m_drag = ctrl ? Drag::BoxOut : Drag::BoxIn;
             m_bx0 = m_bx1 = x;
@@ -316,6 +352,18 @@ void ExplorerView::build_input() {
         case Drag::Pan:
             core::doc::pan_to(m_journal, m_doc, dx, dy, view_w(), view_h());
             break;
+        case Drag::Figure: {   // s014: the figure follows the pointer over the land
+            double sx = 0, sy = 0, gx = 0, gy = 0;
+            g->get_start_point(sx, sy);
+            core::View v = m_doc.view();
+            v.land.figures.clear();   // pick the land, not the figure itself
+            if (m_fig_sel >= 0 && core::land_pick(v, view_w(), view_h(), sx + dx, sy + dy, gx, gy, land_photo().get())) {
+                core::Figure f = m_fig0;
+                f.x = gx; f.y = gy;
+                core::doc::figure_set(m_journal, m_doc, static_cast<std::size_t>(m_fig_sel), f);
+            }
+            break;
+        }
         case Drag::BoxIn: case Drag::BoxOut:
             m_bx1 = m_bx0 + dx;
             m_by1 = m_by0 + dy;
@@ -353,6 +401,8 @@ void ExplorerView::build_input() {
         m_drag = Drag::None;
         if (was == Drag::MapMove || was == Drag::MapScale || was == Drag::MapTurn) {
             core::doc::map_drag_end(m_journal);   // one step per drag of a copy
+        } else if (was == Drag::Figure) {
+            core::doc::figure_drag_end(m_journal);   // one step per drag of a figure
         } else if (was == Drag::Pan) {
             core::doc::pan_end(m_journal);   // whatever moved is kept, as one step
         } else if (was == Drag::Paint) {
@@ -393,6 +443,11 @@ void ExplorerView::build_input() {
     click->set_button(GDK_BUTTON_SECONDARY);
     click->signal_pressed().connect([this](int, double x, double y) {
         interrupt();
+        if (m_doc.view().family == core::Family::Landscape) {   // s014: right-click a figure removes it
+            const int i = core::figure_at(m_doc.view(), view_w(), view_h(), x, y, land_photo().get());
+            if (i >= 0 && core::doc::figure_remove(m_journal, m_doc, static_cast<std::size_t>(i))) select_figure(-1);
+            return;
+        }
         core::doc::julia_at(m_journal, m_doc, x, y, view_w(), view_h());
     });
     add_controller(click);

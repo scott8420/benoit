@@ -342,6 +342,53 @@ bool land_photo_colours(DocJournal& j, Document& d, bool on) {
     return write(j, d, on ? "Colours from the photo" : "Natural colours", v);
 }
 
+int figure_add(DocJournal& j, Document& d, const Figure& f) {
+    View v = d.view();
+    if (v.land.figures.size() >= kMaxFigures) return -1;
+    if (!std::isfinite(f.x) || !std::isfinite(f.y) || !std::isfinite(f.size)) return -1;
+    Figure g = f;
+    g.size = std::clamp(g.size, kMinFigure, kMaxFigure);
+    v.land.figures.push_back(g);
+    if (!write(j, d, f.kind == FigureKind::Photo ? "Add the photo's person" : "Add a figure", v)) return -1;
+    return static_cast<int>(v.land.figures.size()) - 1;
+}
+void figure_drag_begin(DocJournal& j) { j.begin("Move figure", kIds); }
+bool figure_set(DocJournal& j, Document& d, std::size_t i, const Figure& f) {
+    View v = d.view();
+    if (i >= v.land.figures.size()) return false;
+    if (!std::isfinite(f.x) || !std::isfinite(f.y) || !std::isfinite(f.size)) return false;
+    Figure g = f;
+    g.size = std::clamp(g.size, kMinFigure, kMaxFigure);
+    v.land.figures[i] = g;
+    return write(j, d, "Move figure", v, "figure" + std::to_string(i));
+}
+bool figure_drag_end(DocJournal& j) { return j.commit(); }
+void figure_drag_cancel(DocJournal& j) { j.cancel(); }
+bool figure_size(DocJournal& j, Document& d, std::size_t i, double size) {
+    View v = d.view();
+    if (i >= v.land.figures.size() || !std::isfinite(size)) return false;
+    v.land.figures[i].size = std::clamp(size, kMinFigure, kMaxFigure);
+    return write(j, d, "Figure size", v, "figsize" + std::to_string(i));
+}
+bool figure_flip(DocJournal& j, Document& d, std::size_t i) {
+    View v = d.view();
+    if (i >= v.land.figures.size()) return false;
+    v.land.figures[i].flip = !v.land.figures[i].flip;
+    return write(j, d, "Mirror figure", v);
+}
+bool figure_remove(DocJournal& j, Document& d, std::size_t i) {
+    View v = d.view();
+    if (i >= v.land.figures.size()) return false;
+    v.land.figures.erase(v.land.figures.begin() + static_cast<std::ptrdiff_t>(i));
+    return write(j, d, "Remove figure", v);
+}
+bool figures_clear(DocJournal& j, Document& d) {
+    View v = d.view();
+    if (v.land.figures.empty()) return false;
+    v.land.figures.clear();
+    return write(j, d, "Remove all figures", v);
+}
+
 bool blend_on(DocJournal& j, Document& d, bool on) {
     View v = d.view();
     v.blend.on = on;
@@ -553,6 +600,16 @@ const std::vector<Verb>& verbs() {
         {"land_seed",      [](DocJournal& j, Document& d) { land_seed(j, d, 77); }},
         {"land_set",       [](DocJournal& j, Document& d) { land_set(j, d, "water", 0.4); land_set(j, d, "water", 0.45); }},
         {"land_photo_colours", [](DocJournal& j, Document& d) { land_photo_colours(j, d, false); }},
+        {"figure_add",     [](DocJournal& j, Document& d) { figure_add(j, d, Figure{FigureKind::Walking, 0.1, 0.5, 0.01, false}); }},
+        {"figure_drag",    [](DocJournal& j, Document& d) {
+             figure_add(j, d, Figure{});
+             figure_drag_begin(j);
+             for (int k = 1; k <= 3; ++k) { Figure f = d.view().land.figures[0]; f.x += 0.01 * k; figure_set(j, d, 0, f); }
+             figure_drag_end(j); }},
+        {"figure_size",    [](DocJournal& j, Document& d) { figure_add(j, d, Figure{}); figure_size(j, d, 0, 0.02); figure_size(j, d, 0, 0.03); }},
+        {"figure_flip",    [](DocJournal& j, Document& d) { figure_add(j, d, Figure{}); figure_flip(j, d, 0); }},
+        {"figure_remove",  [](DocJournal& j, Document& d) { figure_add(j, d, Figure{}); figure_add(j, d, Figure{}); figure_remove(j, d, 0); }},
+        {"figures_clear",  [](DocJournal& j, Document& d) { figure_add(j, d, Figure{}); figures_clear(j, d); }},
         {"home",           [](DocJournal& j, Document& d) { zoom_at(j, d, 0, 0, W, H, 4.0); home(j, d); }},
     };
     return table;

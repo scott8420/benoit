@@ -110,6 +110,9 @@ std::string encode_view(const View& v) {
     ld["heading"] = v.land.heading; ld["pitch"] = v.land.pitch;
     ld["haze"] = v.land.haze;     ld["follow"] = v.land.follow;
     ld["photo_colours"] = v.land.photo_colours;
+    ld["figures"] = nlohmann::ordered_json::array();   // s014: [kind, x, y, size, flip]
+    for (const auto& f : v.land.figures)
+        ld["figures"].push_back({std::string(figure_kind_name(f.kind)), f.x, f.y, f.size, f.flip});
     j["land"] = ld;
     return j.dump(2) + "\n";
 }
@@ -218,6 +221,19 @@ std::optional<View> decode_view(const std::string& text, std::string* error) {
         take(ld, "haze", L.haze);       L.haze = std::clamp(L.haze, 0.0, 1.0);
         take(ld, "follow", L.follow);   L.follow = std::clamp(L.follow, 0.0, 1.0);
         take(ld, "photo_colours", L.photo_colours);
+        if (ld.contains("figures") && ld["figures"].is_array())
+            for (const auto& o : ld["figures"]) {
+                if (!o.is_array() || o.size() < 4 || !o[0].is_string() || L.figures.size() >= kMaxFigures) continue;
+                if (!finite_num(o[1]) || !finite_num(o[2]) || !finite_num(o[3])) continue;
+                Figure f;
+                const std::string k = o[0].get<std::string>();
+                for (FigureKind fk : {FigureKind::Photo, FigureKind::Standing, FigureKind::Walking, FigureKind::Traveller})
+                    if (figure_kind_name(fk) == k) f.kind = fk;
+                f.x = o[1].get<double>(); f.y = o[2].get<double>();
+                f.size = std::clamp(o[3].get<double>(), kMinFigure, kMaxFigure);
+                f.flip = o.size() > 4 && o[4].is_boolean() && o[4].get<bool>();
+                L.figures.push_back(f);
+            }
     }
     if (j.contains("blend") && j["blend"].is_object()) {   // s008
         const auto& bl = j["blend"];

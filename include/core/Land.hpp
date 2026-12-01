@@ -45,12 +45,30 @@ struct View;
 enum class LandStyle { Rolling, Ridged, Alien };
 std::string_view land_style_name(LandStyle s);
 
+// s014 -- people in the land. Scott chose both: the photo's own person (cut
+// out by the subject mask and rebuilt by its fractal decode -- the photo as a
+// reference again, not pasted) and figures Benoit invents. Each stands on
+// the ground at (x, y) on the map, `size` tall (world units: 1 = 1 km), a
+// card that always faces the camera; lit by the land's sun, in the hills'
+// shadows, casting its own shadow, hazed with distance, hidden behind hills.
+enum class FigureKind { Photo, Standing, Walking, Traveller };
+std::string_view figure_kind_name(FigureKind k);
+struct Figure {
+    FigureKind kind = FigureKind::Traveller;
+    double x = 0, y = 0;     // where it stands on the map
+    double size = 0.0018;    // its height (1.8 m)
+    bool   flip = false;     // mirrored
+    bool operator==(const Figure&) const = default;
+};
+inline constexpr std::size_t kMaxFigures = 24;
+inline constexpr double kMinFigure = 0.001, kMaxFigure = 0.6;   // 1 m .. 600 m
+
 struct Land {
     LandStyle style   = LandStyle::Ridged;
     std::uint32_t seed = 1;
     double rough   = 0.5;    // 0 smooth .. 1 craggy (how strongly the fine scales count)
     double relief  = 1.0;    // mountain height, x (0.3 .. 3)
-    double water   = 0.22;   // the water level, 0 .. 1 of the relief (0 = none)
+    double water   = 0.12;   // the water level, 0 .. 1 of the relief (0 = none)
     double snow    = 0.72;   // the snow line, 0 .. 1 of the relief (1 = none)
     double sun_az  = 210;    // degrees, compass: 0 north, 90 east
     double sun_el  = 22;     // degrees above the horizon
@@ -59,13 +77,14 @@ struct Land {
     double haze    = 0.5;    // 0 clear .. 1 thick
     double follow  = 0.8;    // 0 .. 1: how much the photo's skyline shapes the land
     bool   photo_colours = true;   // colours from the photo (when there is one)
+    std::vector<Figure> figures;   // s014
     bool operator==(const Land&) const = default;
 };
 
 inline constexpr int    kLandGrid  = 2048;   // heights per side
 inline constexpr double kLandWorld = 24.0;   // world units per side (it repeats)
 inline constexpr double kLandTop   = 1.4;    // world height of relief 1
-inline constexpr double kMinAltitude = 0.004, kMaxAltitude = 8.0;
+inline constexpr double kMinAltitude = 0.0015, kMaxAltitude = 8.0;   // s014: down to eye height
 inline constexpr double kLandFov   = 50.0;   // vertical field of view, degrees
 
 // Where the sky meets the land in `photo`: for each of `columns` columns,
@@ -113,6 +132,27 @@ bool render_land(const View& v, int W, int H, int x0, int y0, int tw, int th, Im
 
 // The colour of the ray through pixel (px, py) of a W x H frame -- one
 // sample, for the tests and the flight's interest score.
-Rgb land_sample(const View& v, const Terrain& t, int W, int H, double px, double py);
+Rgb land_sample(const View& v, const Terrain& t, int W, int H, double px, double py,
+                const Image* photo = nullptr);
+
+// s014. A figure's picture: alpha (0..1) and linear colour, `aspect` = w / h.
+struct Sprite {
+    int w = 0, h = 0;
+    std::vector<float> a, rgb;   // w * h, and 3 * w * h
+    double aspect() const { return h > 0 ? static_cast<double>(w) / h : 0.4; }
+    bool empty() const { return w <= 0 || h <= 0; }
+    float alpha(double u, double v) const;   // u 0..1 left to right, v 0..1 bottom to top
+};
+// Cached. Photo: needs `photo` (else empty). The others are drawn: a pose of
+// capsules (head, body, arms, legs), the traveller in a cloak with a staff.
+std::shared_ptr<const Sprite> figure_sprite(FigureKind k, const Image* photo);
+// Where the ray through (px, py) meets the land (map x, y). False: the sky.
+bool land_pick(const View& v, int W, int H, double px, double py, double& x, double& y,
+               const Image* photo = nullptr);
+// The figure seen at (px, py) (nearest, not behind a hill), or -1.
+int figure_at(const View& v, int W, int H, double px, double py, const Image* photo = nullptr);
+// The size a figure gets when placed `dist` away: life size (1.8 m), or a
+// 25th of the frame tall if that is bigger (so a far one can be seen).
+double figure_size_for(double dist);
 
 }  // namespace benoit::core

@@ -163,7 +163,14 @@ const char* kLand =
     "<b>The photo as a reference.</b> Benoit finds the photo's skyline, the line "
     "where sky gives way to land, and raises a range of mountains in front of Home. "
     "Their crests stand where the photo's do. The sky, haze, rock and grass take the "
-    "photo's colours. Every detail is the fractal's own.\n\n";
+    "photo's colours. Every detail is the fractal's own.\n\n"
+    "<b>People.</b> Shift+click the land to stand a figure there: one Benoit draws, "
+    "or the photo's own person. That person is cut out where it differs from the "
+    "photo's background, then coloured from the photo's fractal decode, so it is "
+    "rebuilt from its own rules rather than pasted in. A figure is a card that always "
+    "faces you. The sun lights it, the hills can shade it, and it casts its own "
+    "shadow, which is its outline seen from the sun. It sits in the same haze as the "
+    "land behind it, which is what makes it look as if it is really standing there.\n\n";
 
 const char* kTrap =
     "<b>Weaving in a photo: the orbit trap</b>\n\n"

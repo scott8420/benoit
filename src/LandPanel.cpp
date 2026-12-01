@@ -2,11 +2,15 @@
 #include "Registry.hpp"
 
 #include <gtkmm/label.h>
+#include <gtkmm/scrolledwindow.h>
 #include <gtkmm/separator.h>
 #include <gtkmm/togglebutton.h>
 
+#include <gtkmm/stringlist.h>
+
 #include <chrono>
 #include <cmath>
+#include <format>
 
 namespace benoit {
 
@@ -60,7 +64,10 @@ LandPanel::LandPanel(core::Document& doc, core::DocJournal& journal)
       m_styles("shell.land.styles", Gtk::Orientation::HORIZONTAL, 0),
       m_new("shell.land.new"),
       m_photo_box("shell.land.photo", Gtk::Orientation::VERTICAL, 6),
-      m_hint("shell.land.hint") {
+      m_hint("shell.land.hint"),
+      m_kind("shell.land.kind"), m_fig_size("shell.land.fig_size"), m_fig_text("shell.land.fig_text"),
+      m_fig_mirror("shell.land.fig_mirror"), m_fig_remove("shell.land.fig_remove"),
+      m_fig_clear("shell.land.fig_clear") {
     set_name("shell.land");
     registry::add("shell.land", this);
     m_body.set_margin(6);
@@ -106,6 +113,55 @@ LandPanel::LandPanel(core::Document& doc, core::DocJournal& journal)
     m_body.append(*slider("Turn", "heading", -180, 180, 1, 1, "Which way the camera looks (drag walks, the wheel climbs)"));
     m_body.append(*slider("Look", "pitch", -60, 40, 1, 1, "Look down at the land or up at the sky"));
 
+    // s014: people.
+    m_body.append(*Gtk::make_managed<Gtk::Separator>());
+    m_body.append(*heading("People"));
+    auto krow = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
+    auto klab = Gtk::make_managed<Gtk::Label>("Shift+click adds");
+    klab->set_xalign(0.0f);
+    krow->append(*klab);
+    m_kind.set_model(Gtk::StringList::create({"The photo's person", "Standing", "Walking", "Traveller"}));
+    m_kind.set_selected(3);
+    m_kind.set_hexpand(true);
+    m_kind.set_tooltip_text("What Shift+click on the land puts there");
+    krow->append(m_kind);
+    m_body.append(*krow);
+    auto zrow = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
+    auto zlab = Gtk::make_managed<Gtk::Label>("Size");
+    zlab->set_xalign(0.0f);
+    zlab->set_width_chars(11);
+    zrow->append(*zlab);
+    m_fig_size.set_range(std::log10(core::kMinFigure * 1000), std::log10(core::kMaxFigure * 1000));
+    m_fig_size.set_increments(0.01, 0.1);
+    m_fig_size.set_draw_value(false);
+    m_fig_size.set_hexpand(true);
+    m_fig_size.set_tooltip_text("The selected figure's height: life size to giant");
+    m_fig_size.signal_value_changed().connect([this] {
+        const double size = std::pow(10.0, m_fig_size.get_value()) / 1000.0;
+        m_fig_text.set_text(std::format("{:.0f} m", size * 1000));
+        if (!m_syncing && m_sel >= 0) core::doc::figure_size(m_journal, m_doc, static_cast<std::size_t>(m_sel), size);
+    });
+    zrow->append(m_fig_size);
+    m_fig_text.set_width_chars(6);
+    zrow->append(m_fig_text);
+    m_body.append(*zrow);
+    auto brow = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 6);
+    m_fig_mirror.set_label("Mirror");
+    m_fig_mirror.signal_clicked().connect([this] {
+        if (m_sel >= 0) core::doc::figure_flip(m_journal, m_doc, static_cast<std::size_t>(m_sel));
+    });
+    m_fig_remove.set_label("Remove");
+    m_fig_remove.signal_clicked().connect([this] {
+        if (m_sel >= 0 && core::doc::figure_remove(m_journal, m_doc, static_cast<std::size_t>(m_sel)) && m_on_select)
+            m_on_select(-1);
+    });
+    m_fig_clear.set_label("Remove all");
+    m_fig_clear.signal_clicked().connect([this] {
+        if (core::doc::figures_clear(m_journal, m_doc) && m_on_select) m_on_select(-1);
+    });
+    for (auto* b : {&m_fig_mirror, &m_fig_remove, &m_fig_clear}) { b->set_hexpand(true); brow->append(*b); }
+    m_body.append(*brow);
+
     m_photo_box.append(*Gtk::make_managed<Gtk::Separator>());
     m_photo_box.append(*heading("The photo as a reference"));
     m_photo_box.append(*slider("Follow it", "follow", 0, 100, 1, 100,
@@ -130,15 +186,43 @@ LandPanel::LandPanel(core::Document& doc, core::DocJournal& journal)
     m_hint.add_css_class("dim-label");
     m_body.append(m_hint);
 
-    set_child(m_body);
-    signal_show().connect([this] { refresh(!m_doc.view().trap.photo.empty()); });
+    // s014: taller than a small window now -- it scrolls rather than not showing.
+    auto scroll = Gtk::make_managed<Gtk::ScrolledWindow>();
+    scroll->set_policy(Gtk::PolicyType::NEVER, Gtk::PolicyType::AUTOMATIC);
+    scroll->set_propagate_natural_height(true);
+    scroll->set_max_content_height(520);
+    scroll->set_child(m_body);
+    set_child(*scroll);
+    signal_show().connect([this] { refresh(!m_doc.view().trap.photo.empty(), m_sel); });
 }
 
 LandPanel::~LandPanel() { registry::remove(this); }
 
-void LandPanel::refresh(bool have_photo) {
+core::FigureKind LandPanel::figure_kind() const {
+    switch (m_kind.get_selected()) {
+    case 0: return core::FigureKind::Photo;
+    case 1: return core::FigureKind::Standing;
+    case 2: return core::FigureKind::Walking;
+    default: return core::FigureKind::Traveller;
+    }
+}
+
+void LandPanel::refresh(bool have_photo, int selected_figure) {
     const core::View v = m_doc.view();
     m_syncing = true;
+    m_sel = selected_figure >= 0 && static_cast<std::size_t>(selected_figure) < v.land.figures.size() ? selected_figure : -1;
+    if (m_sel >= 0) {
+        const double size = v.land.figures[static_cast<std::size_t>(m_sel)].size;
+        m_fig_size.set_value(std::log10(size * 1000));
+        m_fig_text.set_text(std::format("{:.0f} m", size * 1000));
+    } else {
+        m_fig_text.set_text(v.land.figures.empty() ? "" : "pick one");
+    }
+    m_fig_size.set_sensitive(m_sel >= 0);
+    m_fig_mirror.set_sensitive(m_sel >= 0);
+    m_fig_remove.set_sensitive(m_sel >= 0);
+    m_fig_clear.set_sensitive(!v.land.figures.empty());
+    if (!have_photo && m_kind.get_selected() == 0) m_kind.set_selected(3);
     int i = 0;
     for (auto* c = m_styles.get_first_child(); c; c = c->get_next_sibling(), ++i)
         if (auto* t = dynamic_cast<Gtk::ToggleButton*>(c)) t->set_active(kStyles[i] == v.land.style);
@@ -151,9 +235,11 @@ void LandPanel::refresh(bool have_photo) {
     m_photo_box.set_visible(have_photo);
     m_hint.set_text(have_photo
         ? "The photo is a reference: its skyline becomes the mountains ahead of Home and its light "
-          "colours the world. The fractal invents everything else. Drag to walk, scroll to climb."
+          "colours the world, and its person can stand in it, rebuilt by the fractal decode. Drag to "
+          "walk, scroll to climb; Shift+click to place a figure, drag it to move it, right-click to remove it."
         : "Fractal terrain: noise at finer and finer scales, the way real mountains are rough. Drag to "
-          "walk, scroll to climb. Open a photo (Ctrl+Shift+O) to shape the land and its colours.");
+          "walk, scroll to climb; Shift+click to place a figure. Open a photo (Ctrl+Shift+O) to shape "
+          "the land, colour it and bring its person in.");
 }
 
 }  // namespace benoit

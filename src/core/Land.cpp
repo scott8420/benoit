@@ -1,4 +1,6 @@
 #include "core/Land.hpp"
+#include "core/Collage.hpp"
+#include "core/Pifs.hpp"
 #include "core/View.hpp"
 
 #include <algorithm>
@@ -290,7 +292,7 @@ Terrain build_terrain(const Land& land, const Image* photo, int n, const std::at
     // Home (the map's origin) is a valley floor: the camera starts standing
     // in the land, looking out, not perched on a peak.
     {
-        const double floor0 = 0.05;
+        const double floor0 = 0.16;   // above the default water
         parallel_rows(n, 0, [&](int gy) {
             for (int gx = 0; gx < n; ++gx) {
                 double x = static_cast<double>(gx) / n * kLandWorld, y = static_cast<double>(gy) / n * kLandWorld;
@@ -374,8 +376,167 @@ double eye_height(const View& v, const Terrain& t) {
     return std::max(t.height(v.cx, v.cy), wl) + std::clamp(v.span, kMinAltitude, kMaxAltitude);
 }
 
+// ── s014: figures ──────────────────────────────────────────────────────────
+std::string_view figure_kind_name(FigureKind k) {
+    switch (k) {
+    case FigureKind::Photo:     return "The photo's person";
+    case FigureKind::Standing:  return "Standing";
+    case FigureKind::Walking:   return "Walking";
+    case FigureKind::Traveller: return "Traveller";
+    }
+    return "Traveller";
+}
+
+float Sprite::alpha(double u, double v) const {
+    if (empty() || u < 0 || u > 1 || v < 0 || v > 1) return 0;
+    const double fx = u * (w - 1), fy = (1 - v) * (h - 1);   // row 0 is the top
+    const int x0 = static_cast<int>(fx), y0 = static_cast<int>(fy);
+    const int x1 = std::min(x0 + 1, w - 1), y1 = std::min(y0 + 1, h - 1);
+    const double ax = fx - x0, ay = fy - y0;
+    const auto A = [&](int x, int y) { return static_cast<double>(a[static_cast<std::size_t>(y) * w + x]); };
+    return static_cast<float>(mix(mix(A(x0, y0), A(x1, y0), ax), mix(A(x0, y1), A(x1, y1), ax), ay));
+}
+
+namespace {
+
+V3 sprite_colour(const Sprite& s, double u, double v) {
+    const int x = std::clamp(static_cast<int>(u * s.w), 0, s.w - 1);
+    const int y = std::clamp(static_cast<int>((1 - v) * s.h), 0, s.h - 1);
+    const std::size_t i = 3 * (static_cast<std::size_t>(y) * s.w + x);
+    return {s.rgb[i], s.rgb[i + 1], s.rgb[i + 2]};
+}
+
+// Distance from p to the segment a-b, minus r (a capsule's signed distance).
+double capsule(double px, double py, double ax, double ay, double bx, double by, double r) {
+    const double vx = bx - ax, vy = by - ay, wx = px - ax, wy = py - ay;
+    const double t = std::clamp((wx * vx + wy * vy) / std::max(vx * vx + vy * vy, 1e-12), 0.0, 1.0);
+    return std::hypot(wx - t * vx, wy - t * vy) - r;
+}
+
+// A drawn figure. x across (-0.5 .. 0.5 of the height's units times the
+// aspect), y up (0 feet .. 1 crown), both in units of its height.
+Sprite drawn_figure(FigureKind k) {
+    Sprite s;
+    s.h = 192;
+    s.w = 80;   // aspect 0.42
+    s.a.assign(static_cast<std::size_t>(s.w) * s.h, 0.0f);
+    s.rgb.assign(3 * s.a.size(), 0.0f);
+    const double aspect = static_cast<double>(s.w) / s.h, px = 1.2 / s.h;
+    V3 cloth = {0.035, 0.032, 0.03}, accent = {0.06, 0.045, 0.03};
+    if (k == FigureKind::Walking) { cloth = {0.05, 0.04, 0.028}; accent = {0.09, 0.06, 0.035}; }
+    if (k == FigureKind::Traveller) { cloth = {0.028, 0.02, 0.016}; accent = {0.02, 0.018, 0.017}; }
+    const V3 skin = {0.35, 0.22, 0.15};
+    for (int j = 0; j < s.h; ++j)
+        for (int i = 0; i < s.w; ++i) {
+            const double x = ((i + 0.5) / s.w - 0.5) * aspect, y = 1.0 - (j + 0.5) / s.h;
+            double d = 1e9, dhead = capsule(x, y, 0, 0.915, 0, 0.915, 0.062);
+            const auto U = [&](double v) { d = std::min(d, v); };
+            U(dhead);
+            if (k == FigureKind::Traveller) {
+                U(capsule(x, y, 0, 0.9, 0, 0.9, 0.08));                      // the hood
+                const double hem = 0.02 + 0.025 * (0.5 + 0.5 * std::sin(x * 90 + 1.3 * std::sin(x * 37)));
+                const double half = 0.075 + 0.17 * std::clamp((0.84 - y) / 0.82, 0.0, 1.0);
+                if (y > hem && y < 0.86) U(std::fabs(x + 0.01) - half);       // the cloak
+                U(capsule(x, y, 0.15, 0.0, 0.2, 0.97, 0.011));                // the staff
+                U(capsule(x, y, 0.08, 0.66, 0.17, 0.62, 0.028));              // the hand on it
+            } else {
+                U(capsule(x, y, 0, 0.84, 0, 0.55, 0.075));                    // the body
+                U(capsule(x, y, -0.085, 0.79, 0.085, 0.79, 0.04));            // the shoulders
+                const bool walk = k == FigureKind::Walking;
+                U(capsule(x, y, -0.1, 0.79, walk ? -0.17 : -0.12, 0.52, 0.03));
+                U(capsule(x, y, 0.1, 0.79, walk ? 0.06 : 0.12, 0.52, 0.03));
+                U(capsule(x, y, -0.035, 0.55, walk ? -0.13 : -0.045, 0.02, 0.038));
+                U(capsule(x, y, 0.035, 0.55, walk ? 0.11 : 0.045, 0.03, 0.038));
+            }
+            const double al = smoothstep(px, -px, d);
+            const std::size_t q = static_cast<std::size_t>(j) * s.w + i;
+            s.a[q] = static_cast<float>(al);
+            const double var = 0.88 + 0.24 * (0.5 + 0.5 * noise(x * 14, y * 30, 1 << 20, 4242));
+            V3 c = vmix(cloth, accent, smoothstep(0.45, 0.6, y) * 0.6) * var;
+            if (dhead < px && k != FigureKind::Traveller) c = skin;
+            if (k == FigureKind::Traveller && dhead < 0 && x > -0.02 && y < 0.93) c = skin * 0.5;   // a face in the hood's shade
+            s.rgb[3 * q] = static_cast<float>(c.x); s.rgb[3 * q + 1] = static_cast<float>(c.y); s.rgb[3 * q + 2] = static_cast<float>(c.z);
+        }
+    return s;
+}
+
+// The photo's person: the subject (core/Collage's mask), coloured by the
+// photo's fractal decode (core/Pifs) -- rebuilt from its own rules.
+Sprite photo_figure(const Image& photo) {
+    Sprite s;
+    const Mask m = subject_mask(photo, 160);
+    if (m.empty()) return s;
+    int x0 = m.w, y0 = m.h, x1 = -1, y1 = -1;
+    for (int y = 0; y < m.h; ++y)
+        for (int x = 0; x < m.w; ++x)
+            if (m.at(x, y)) { x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y); }
+    if (x1 < x0 || y1 < y0) return s;
+    const auto code = pifs_code_cached(photo, 8);
+    if (!code || code->empty()) return s;
+    const int dw = code->w * 2, dh = code->h * 2;
+    const auto dec = pifs_decode_cached(code, dw, dh, 10);
+    if (!dec || dec->empty()) return s;
+    // The sprite at 4 x the mask's cells, the edge softened over a cell.
+    constexpr int K = 4;
+    s.w = (x1 - x0 + 1) * K; s.h = (y1 - y0 + 1) * K;
+    s.a.assign(static_cast<std::size_t>(s.w) * s.h, 0.0f);
+    s.rgb.assign(3 * s.a.size(), 0.0f);
+    const auto on = [&](int x, int y) { return x >= 0 && y >= 0 && x < m.w && y < m.h && m.at(x, y) ? 1.0 : 0.0; };
+    for (int j = 0; j < s.h; ++j)
+        for (int i = 0; i < s.w; ++i) {
+            const double mx = x0 + (i + 0.5) / K - 0.5, my = y0 + (j + 0.5) / K - 0.5;
+            const int ix = static_cast<int>(std::floor(mx)), iy = static_cast<int>(std::floor(my));
+            const double ax = mx - ix, ay = my - iy;
+            const double al = mix(mix(on(ix, iy), on(ix + 1, iy), ax), mix(on(ix, iy + 1), on(ix + 1, iy + 1), ax), ay);
+            const std::size_t q = static_cast<std::size_t>(j) * s.w + i;
+            s.a[q] = static_cast<float>(smoothstep(0.25, 0.75, al));
+            const double u = (x0 + (i + 0.5) / K) / m.w, v = (y0 + (j + 0.5) / K) / m.h;
+            const std::uint32_t p = dec->at(std::clamp(static_cast<int>(u * dec->w), 0, dec->w - 1),
+                                            std::clamp(static_cast<int>(v * dec->h), 0, dec->h - 1));
+            // A painting's colours are light already; as a surface, a little darker.
+            const V3 c = V3{to_lin((p >> 16) & 255), to_lin((p >> 8) & 255), to_lin(p & 255)} * 0.8;
+            s.rgb[3 * q] = static_cast<float>(c.x); s.rgb[3 * q + 1] = static_cast<float>(c.y); s.rgb[3 * q + 2] = static_cast<float>(c.z);
+        }
+    return s;
+}
+
+}  // namespace
+
+std::shared_ptr<const Sprite> figure_sprite(FigureKind k, const Image* photo) {
+    static std::mutex mx;
+    static std::shared_ptr<const Sprite> drawn[4];
+    static const Image* last_photo = nullptr;
+    static int last_w = 0, last_h = 0;
+    static std::shared_ptr<const Sprite> from_photo;
+    std::lock_guard lk(mx);
+    if (k == FigureKind::Photo) {
+        if (!photo || photo->empty()) return nullptr;
+        if (photo != last_photo || photo->w != last_w || photo->h != last_h || !from_photo) {
+            from_photo = std::make_shared<const Sprite>(photo_figure(*photo));
+            last_photo = photo; last_w = photo->w; last_h = photo->h;
+        }
+        return from_photo->empty() ? nullptr : from_photo;
+    }
+    auto& d = drawn[static_cast<int>(k)];
+    if (!d) d = std::make_shared<const Sprite>(drawn_figure(k));
+    return d;
+}
+
+double figure_size_for(double dist) {
+    // Life size (1.8 m) -- unless that would be under a 25th of the frame
+    // there, too small to see or grab: then that.
+    return std::clamp(std::max(0.0018, dist * 2 * std::tan(rad(kLandFov) / 2) / 25.0), kMinFigure, kMaxFigure);
+}
+
 // ── the renderer ───────────────────────────────────────────────────────────
 namespace {
+
+struct Fig {
+    V3 base, n, right;             // feet; the card's normal (towards the camera); its right
+    double size = 0, width = 0;
+    bool flip = false;
+    std::shared_ptr<const Sprite> sp;
+};
 
 struct Scene {
     const Terrain& t;
@@ -386,8 +547,9 @@ struct Scene {
     double top = 1, snow = 0.7, dens = 0.03;
     V3 sky_top, sky_hor, haze, sun_c, rock, grass, sand, snowc, water;
     double step_k = 0.45;
+    std::vector<Fig> figs;   // s014
 
-    Scene(const View& v, const Terrain& tt, int W, int H) : t(tt) {
+    Scene(const View& v, const Terrain& tt, int W, int H, const Image* photo = nullptr) : t(tt) {
         const Land& L = v.land;
         top = kLandTop * std::clamp(L.relief, 0.3, 3.0);
         if (L.water > 0.001) wl = L.water * top;
@@ -409,6 +571,77 @@ struct Scene {
         rock = albedo(c.rock, 0.16); grass = albedo(c.grass, 0.1); sand = albedo(c.sand, 0.3);
         snowc = albedo(c.snow, 0.55); water = albedo(c.water, 0.04);
         step_k = L.style == LandStyle::Alien ? 0.3 : 0.45;
+        for (const Figure& g : L.figures) {
+            Fig fg;
+            fg.sp = figure_sprite(g.kind, photo);
+            if (!fg.sp) continue;
+            fg.size = g.size;
+            fg.width = g.size * fg.sp->aspect();
+            fg.flip = g.flip;
+            fg.base = {g.x, g.y, t.height(g.x, g.y) - 0.03 * g.size};
+            fg.n = norm(V3{eye.x - g.x, eye.y - g.y, 0});
+            if (std::hypot(eye.x - g.x, eye.y - g.y) < 1e-9) fg.n = V3{0, -1, 0};
+            fg.right = {-fg.n.y, fg.n.x, 0};
+            figs.push_back(std::move(fg));
+        }
+    }
+
+    // Where the ray (o, d) meets figure k's card: distance and alpha (0 = no).
+    double card(const Fig& g, V3 o, V3 d, V3 n, V3 right, double& u, double& v) const {
+        const double dn = dot(d, n);
+        if (std::fabs(dn) < 1e-9) return -1;
+        const double tt = dot(g.base - o, n) / dn;
+        if (tt <= 0) return -1;
+        const V3 rel = o + d * tt - g.base;
+        u = dot(rel, right) / g.width + 0.5;
+        v = rel.z / g.size;
+        if (g.flip) u = 1 - u;
+        if (u < 0 || u > 1 || v < 0 || v > 1) return -1;
+        return tt;
+    }
+
+    // The figures' shadows on the ground at p: each card turned square to the sun.
+    double figure_shadow(V3 p) const {
+        double light = 1;
+        if (figs.empty() || sun.z <= 0) return 1;
+        V3 ns = V3{-sun.x, -sun.y, 0};
+        if (dot(ns, ns) < 1e-12) return 1;
+        ns = norm(ns);
+        const V3 rs = {-ns.y, ns.x, 0};
+        for (const Fig& g : figs) {
+            if (std::hypot(p.x - g.base.x, p.y - g.base.y) > 12 * g.size + 0.01) continue;
+            double u = 0, v = 0;
+            const double tt = card(g, p, sun, ns, rs, u, v);
+            if (tt > 0) light *= 1.0 - 0.9 * g.sp->alpha(u, v);
+        }
+        return light;
+    }
+
+    // The figures over what is behind them, far to near.
+    V3 figures_over(V3 c, V3 d, double thit) const {
+        if (figs.empty()) return c;
+        struct Hit { double t; const Fig* g; double u, v; };
+        Hit hits[kMaxFigures];
+        std::size_t nh = 0;
+        for (const Fig& g : figs) {
+            double u = 0, v = 0;
+            const double tt = card(g, eye, d, g.n, g.right, u, v);
+            if (tt > 0 && tt < thit && nh < kMaxFigures) hits[nh++] = {tt, &g, u, v};
+        }
+        std::sort(hits, hits + nh, [](const Hit& a, const Hit& b) { return a.t > b.t; });
+        for (std::size_t k = 0; k < nh; ++k) {
+            const Hit& h = hits[k];
+            const double al = h.g->sp->alpha(h.u, h.v);
+            if (al <= 0.002) continue;
+            const V3 a = sprite_colour(*h.g->sp, h.u, h.v);
+            const V3 p = eye + d * h.t;
+            const double face = dot(h.g->n, sun);   // the sun on the side we see?
+            const double sh = shadow(p + V3{0, 0, 0.0005});
+            const V3 amb = vmix(sky_hor, sky_top, 0.5) * 0.45 + grass * 0.15;
+            const V3 lit = a * (sun_c * (sh * (0.2 + 0.8 * std::max(face, 0.0))) + amb);
+            c = vmix(c, fog(lit, d, h.t), al);
+        }
+        return c;
     }
 
     V3 ray(double px, double py, int W, int H) const {
@@ -509,7 +742,8 @@ struct Scene {
             a = vmix(a, snowc, s);
         }
         const double diff = std::max(dot(n, sun), 0.0);
-        const double sh = diff > 0 ? shadow(p + n * 0.003) : 0.0;
+        double sh = diff > 0 ? shadow(p + n * 0.003) : 0.0;
+        if (sh > 0) sh *= figure_shadow(p);
         const V3 amb = vmix(sky_hor, sky_top, 0.5) * (0.35 * (0.6 + 0.4 * n.z));
         const V3 bounce = grass * (0.25 * (0.5 - 0.5 * n.z));
         const V3 c = a * (sun_c * (diff * sh) + amb + bounce);
@@ -517,12 +751,19 @@ struct Scene {
     }
 
     V3 shade(V3 d) const {
+        double thit = 1e9;
+        const V3 c = shade_behind(d, thit);
+        return figures_over(c, d, thit);
+    }
+
+    V3 shade_behind(V3 d, double& thit) const {
         double tmax = 80;
         double tw = -1;
         if (wl > -1e8 && d.z < 0 && eye.z > wl) { tw = (wl - eye.z) / d.z; tmax = std::min(tmax, tw); }
         const double th = march(eye, d, tmax + 0.01, 420);
-        if (th > 0 && (tw < 0 || th < tw)) return ground(eye + d * th, d, th, true);
+        if (th > 0 && (tw < 0 || th < tw)) { thit = th; return ground(eye + d * th, d, th, true); }
         if (tw > 0 && tw < 80) {
+            thit = tw;
             const V3 p = eye + d * tw;
             // Ripples, fading with distance.
             const double k = 0.0016 * (1.0 - smoothstep(0.2, 3.0, tw));
@@ -556,9 +797,47 @@ Rgb out_colour(V3 c) {
 
 }  // namespace
 
-Rgb land_sample(const View& v, const Terrain& t, int W, int H, double px, double py) {
-    const Scene sc(v, t, W, H);
+Rgb land_sample(const View& v, const Terrain& t, int W, int H, double px, double py, const Image* photo) {
+    const Scene sc(v, t, W, H, photo);
     return out_colour(sc.shade(sc.ray(px, py, W, H)));
+}
+
+bool land_pick(const View& v, int W, int H, double px, double py, double& x, double& y, const Image* photo) {
+    const auto t = land_terrain(v.land, photo);
+    const Scene sc(v, *t, W, H);
+    double thit = 1e9;
+    const V3 d = sc.ray(px, py, W, H);
+    sc.shade_behind(d, thit);
+    if (thit >= 1e8) return false;
+    x = sc.eye.x + d.x * thit;
+    y = sc.eye.y + d.y * thit;
+    return true;
+}
+
+int figure_at(const View& v, int W, int H, double px, double py, const Image* photo) {
+    if (v.land.figures.empty()) return -1;
+    const auto t = land_terrain(v.land, photo);
+    const Scene sc(v, *t, W, H);
+    const V3 d = sc.ray(px, py, W, H);
+    double thit = 1e9;
+    sc.shade_behind(d, thit);
+    int best = -1;
+    double bt = thit;
+    for (std::size_t i = 0; i < v.land.figures.size(); ++i) {
+        const Figure& g = v.land.figures[i];
+        auto sp = figure_sprite(g.kind, photo);
+        if (!sp) continue;
+        Fig fg;
+        fg.sp = sp; fg.size = g.size; fg.width = g.size * sp->aspect(); fg.flip = g.flip;
+        fg.base = {g.x, g.y, t->height(g.x, g.y) - 0.03 * g.size};
+        fg.n = norm(V3{sc.eye.x - g.x, sc.eye.y - g.y, 0});
+        fg.right = {-fg.n.y, fg.n.x, 0};
+        double u = 0, vv = 0;
+        const double tt = sc.card(fg, sc.eye, d, fg.n, fg.right, u, vv);
+        // A little forgiving: within the card and near the figure counts.
+        if (tt > 0 && tt < bt && sp->alpha(u, vv) > 0.05) { bt = tt; best = static_cast<int>(i); }
+    }
+    return best;
 }
 
 bool render_land(const View& v, int W, int H, int x0, int y0, int tw, int th, Image& out,
@@ -569,7 +848,7 @@ bool render_land(const View& v, int W, int H, int x0, int y0, int tw, int th, Im
     out.px.assign(static_cast<std::size_t>(tw) * th, 0);
     const auto terrain = land_terrain(v.land, opt.photo);
     if (opt.cancel && opt.cancel->load()) return false;
-    const Scene sc(v, *terrain, W, H);
+    const Scene sc(v, *terrain, W, H, opt.photo);
     const int step = std::max(opt.step, 1);
     const int rows = (th + step - 1) / step;
     std::atomic<bool> stopped{false};

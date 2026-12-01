@@ -81,6 +81,8 @@ void Shell::bind_actions() {  // bindings: actions, model hooks, undo keys
         m_explorer.select_map(-1);
     });
     m_explorer.set_on_selection([this] { sync_controls(); });
+    m_explorer.set_figure_kind([this] { return m_land_panel.figure_kind(); });   // s014
+    m_land_panel.set_on_select([this](int i) { m_explorer.select_figure(i); });
 
     // s008: blend / mask. The subject (for "around the subject") is the one
     // auto-fit uses; the brush and the paint mode are the window's.

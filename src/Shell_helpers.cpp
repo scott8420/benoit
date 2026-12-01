@@ -99,7 +99,7 @@ void Shell::sync_controls() {  // helper
     m_decode_panel.refresh(!v.trap.photo.empty() && m_photos.get(v.trap.photo));
     const bool land = v.family == core::Family::Landscape;   // s013
     m_land_button.set_visible(land);
-    m_land_panel.refresh(!v.trap.photo.empty() && m_photos.get(v.trap.photo));
+    m_land_panel.refresh(!v.trap.photo.empty() && m_photos.get(v.trap.photo), m_explorer.selected_figure());
     {   // s008
         const bool have = !v.trap.photo.empty() && m_photos.get(v.trap.photo);
         m_blend_button.set_visible(have && !land);
@@ -136,6 +136,7 @@ void Shell::update_status() {  // helper
         s += std::format("   {} land   height {:.0f} m   facing {:.0f}\u00b0", core::land_style_name(v.land.style),
                          v.span * 1000.0, v.land.heading);
         if (m_photos.get(v.trap.photo)) s += "   from the photo";
+        if (const auto n = v.land.figures.size()) s += std::format("   {} figure{}", n, n == 1 ? "" : "s");
     } else
     s += "   " + mag_text(framed ? core::home_of(v).span / v.span : v.magnification());
     if (v.family == core::Family::Ifs)

@@ -228,6 +228,18 @@ bool land_seed(DocJournal& j, Document& d, std::uint32_t seed);
 // name: rough, relief, water, snow, sun_az, sun_el, heading, pitch, haze, follow
 bool land_set(DocJournal& j, Document& d, const std::string& name, double value);
 bool land_photo_colours(DocJournal& j, Document& d, bool on);
+// s014 -- figures. add returns the new index (-1 at kMaxFigures); a drag of
+// a figure is ONE step (begin, figure_set any number of times, end; cancel
+// puts it back); size merges per figure ("figsize<i>").
+int  figure_add(DocJournal& j, Document& d, const Figure& f);
+void figure_drag_begin(DocJournal& j);
+bool figure_set(DocJournal& j, Document& d, std::size_t i, const Figure& f);
+bool figure_drag_end(DocJournal& j);
+void figure_drag_cancel(DocJournal& j);
+bool figure_size(DocJournal& j, Document& d, std::size_t i, double size);
+bool figure_flip(DocJournal& j, Document& d, std::size_t i);
+bool figure_remove(DocJournal& j, Document& d, std::size_t i);
+bool figures_clear(DocJournal& j, Document& d);
 // Jump the view to key i (a step: "Go to key 3").
 bool track_go_to(DocJournal& j, Document& d, std::size_t i);
 // s006: all the maps at once (Auto-fit); refused if they would not draw.
