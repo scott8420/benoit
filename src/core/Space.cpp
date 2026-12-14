@@ -11,12 +11,15 @@ namespace benoit::core {
 
 std::string_view space_kind_name(SpaceKind k) {
     switch (k) {
-    case SpaceKind::Nebula: return "Nebula";
+    case SpaceKind::Nebula:    return "Nebula";
+    case SpaceKind::Galaxy:    return "Galaxy";
+    case SpaceKind::Starfield: return "Starfield";
     }
     return "Nebula";
 }
 bool space_kind_from_name(std::string_view s, SpaceKind& out) {
-    if (s == "Nebula") { out = SpaceKind::Nebula; return true; }
+    for (SpaceKind k : {SpaceKind::Nebula, SpaceKind::Galaxy, SpaceKind::Starfield})
+        if (s == space_kind_name(k)) { out = k; return true; }
     return false;
 }
 std::string_view space_colours_name(SpaceColours c) {
@@ -209,7 +212,10 @@ struct Ctx {
     double exposure;
     C3 ha, o3, s2;    // the three emission colours
     double deep = 0, deep_k = 0;   // zoomed in: how strongly, and from which octave, detail is renewed
-    double top = 1;   // Palette: where the palette is brightest (dark gas .. bright gas climbs 0 .. top)
+    double top = 1;
+    // s018: the galaxy's frame (turn, tilt) and the starfield's band.
+    double ca = 1, sa = 0, cosi = 1, pitch_k = 1;
+    double bnx = 0, bny = 1, bw = 0.5;   // Palette: where the palette is brightest (dark gas .. bright gas climbs 0 .. top)
 };
 
 Ctx context(const View& v, double px, double spx = 0) {
@@ -224,6 +230,15 @@ Ctx context(const View& v, double px, double spx = 0) {
     {
         c.deep_k = std::max(0.0, std::log2(3.0 / std::max(v.span, 1e-12)) - 1.0);
         c.deep = smoothstep(0.0, 2.0, c.deep_k);
+    }
+    {
+        const double t = v.space.turn * kPi / 180.0;
+        c.ca = std::cos(t); c.sa = std::sin(t);
+        c.cosi = std::cos(std::clamp(v.space.tilt, 0.0, 1.0) * 78.0 * kPi / 180.0);
+        const double pitch = (38.0 - 28.0 * std::clamp(v.space.twist, 0.0, 1.0)) * kPi / 180.0;
+        c.pitch_k = 1.0 / std::tan(pitch);
+        c.bnx = -c.sa; c.bny = c.ca;
+        c.bw = 0.3 + 0.45 * v.space.gas;
     }
     c.exposure = 0.8 * std::pow(4.0, 2.0 * v.space.glow - 1.0);
     {
@@ -370,6 +385,25 @@ Gas gas_at(const Ctx& c, double x, double y) {
 // fainter and fainter stars. Each is drawn at the pixel's scale (a star is
 // a point: its picture is the telescope's blur, about a pixel), the bright
 // ones with a halo and spikes.
+// s018: how thickly the stars lie here, relative to the open sky: towards
+// the Milky Way's band, and (zoomed in) across a galaxy's disc, where its
+// own stars come out. Cheap: it is asked once per star cell.
+double star_density(const Ctx& c, double x, double y) {
+    const Space& s = *c.s;
+    switch (s.kind) {
+    case SpaceKind::Starfield: {
+        const double d = x * c.bnx + y * c.bny;
+        return 0.45 + 3.5 * std::exp(-(d * d) / (c.bw * c.bw));
+    }
+    case SpaceKind::Galaxy: {
+        if (c.deep <= 0) return 1.0;
+        const double u = c.ca * x + c.sa * y, v = (-c.sa * x + c.ca * y) / c.cosi;
+        return 1.0 + 6.0 * c.deep * std::exp(-std::hypot(u, v) / 0.3);
+    }
+    default: return 1.0;
+    }
+}
+
 C3 stars_at(const Ctx& c, double x, double y, const C3& tau, bool spikes) {
     const Space& s = *c.s;
     C3 out;
@@ -387,7 +421,7 @@ C3 stars_at(const Ctx& c, double x, double y, const C3& tau, bool spikes) {
         for (std::int64_t j = iy - 1; j <= iy + 1; ++j)
             for (std::int64_t i = ix - 1; i <= ix + 1; ++i) {
                 const std::uint32_t h = hash3(i, j, s.seed * 31u + static_cast<std::uint32_t>(k) * 7777u);
-                if (unit(h) > prob) continue;
+                if (unit(h) > std::min(0.95, prob * star_density(c, (i + 0.5) * cell, (j + 0.5) * cell))) continue;
                 const std::uint32_t h2 = hash3(i, j, h);
                 const double sx = (i + 0.1 + 0.8 * unit(h2)) * cell;
                 const double sy = (j + 0.1 + 0.8 * unit(hash3(j, i, h2))) * cell;
@@ -449,15 +483,132 @@ C3 core_light(const Ctx& c, double x, double y, const C3& tau, bool spikes) {
     return out;
 }
 
+
+// ── s018: a spiral galaxy ──────────────────────────────────────────────────
+Gas galaxy_at(const Ctx& c, double x, double y) {
+    const Space& s = *c.s;
+    const Layout& L = c.L;
+    const std::uint32_t sd = s.seed * 7919u + 101u;
+    // Into the galaxy's own plane: turned, then stretched back from the tilt.
+    const double u0 = c.ca * x + c.sa * y, v0 = -c.sa * x + c.ca * y;
+    double u = u0, v = v0 / c.cosi;
+    // Ragged arms: the plane stirred a little.
+    const double woct = std::min(c.oct, 5.0);
+    const double W = 0.02 + 0.12 * s.swirl;
+    const double qx = fbm(u * 2.2 + L.ox[0], v * 2.2 + L.oy[0], woct, sd + 1);
+    const double qy = fbm(u * 2.2 + L.ox[1], v * 2.2 + L.oy[1], woct, sd + 2);
+    u += W * qx; v += W * qy;
+    const double r = std::hypot(u, v) + 1e-9, th = std::atan2(v, u);
+    // The density wave: m logarithmic arms, theta = ln r / tan(pitch).
+    const int m = std::clamp(s.arms, 2, 6);
+    const double phi = th + std::log(r) * c.pitch_k + L.ox[2];
+    const double wave = 0.5 + 0.5 * std::cos(m * phi);
+    const double arm = std::pow(wave, 1.6 + 1.4 * s.twist);
+    const double rd = 0.4;                                 // the disc's scale length
+    const double disc = std::exp(-r / rd) * (1.0 - smoothstep(1.2, 1.9, r));
+    const double inner = smoothstep(0.04, 0.22, r);        // arms start outside the bar
+    const double cl = 0.5 + 0.5 * fbm(u * 6 + L.ox[3], v * 6 + L.oy[3], c.oct, sd + 3, 0.62);
+    const double clump = 0.3 + 1.6 * cl * cl;
+    const double bright = 0.45 + 0.9 * s.gas;
+    // Old stars: the disc's smooth glow and the bulge (a flattened spheroid).
+    const double rs = std::hypot(u0, v0 / (0.55 + 0.45 * c.cosi));
+    const double rb = 0.035 + 0.09 * s.core;
+    const double bulge = (0.6 + 2.2 * s.core) * (std::exp(-(rs * rs) / (rb * rb)) + 0.35 * std::exp(-rs / (1.6 * rb)));
+    const C3 old{1.0, 0.82, 0.58}, young{0.62, 0.76, 1.0};
+    Gas out;
+    out.emit = old * (bright * disc * 0.55 + bulge);
+    const double arms = bright * disc * inner * arm * clump * 2.2;
+    out.emit += (young * 0.6 + c.o3 * 0.15) * arms;
+    // Knots of new stars lighting their hydrogen, strung along the arms.
+    const double kn = smoothstep(0.5, 0.85, noise(u * 34 + L.ox[4], v * 34 + L.oy[4], sd + 4));
+    out.emit += c.ha * (6.0 * bright * kn * arm * arm * arm * inner * std::exp(-r / 0.55));
+    // A faint halo.
+    out.emit += old * (0.04 * std::exp(-rs / 0.6));
+    double tau = 0;
+    // Dust on each arm's inner edge (the wave compresses gas there first).
+    const double lane = std::pow(0.5 + 0.5 * std::cos(m * phi - 0.6), 5.0);
+    const double dk = 0.5 + 0.5 * fbm(u * 7 + L.ox[5], v * 7 + L.oy[5], c.oct, sd + 5, 0.6);
+    tau += 7.0 * s.dust * lane * dk * dk * inner * std::exp(-r / 0.6);
+    // Tilted towards edge on, the dust in the plane shows as one dark lane.
+    const double h = 0.012 + 0.03 * c.cosi;
+    tau += 4.0 * s.dust * smoothstep(0.35, 0.9, s.tilt) * std::exp(-(v0 * v0) / (h * h)) *
+           std::exp(-(u0 * u0) / 0.5) * (0.4 + 0.9 * dk);
+    if (c.deep > 0) {   // zoomed in: clumps and knots keep coming
+        const double f = std::exp2(c.deep_k) * 3;
+        out.emit = out.emit * std::exp(c.deep * 0.9 * fbm(u * f + L.ox[6], v * f + L.oy[6], std::min(c.oct - c.deep_k, 6.0), sd + 6, 0.6));
+    }
+    out.tau = C3{1.0, 1.25, 1.6} * tau;
+    return out;
+}
+
+// ── s018: the Milky Way, seen from inside ──────────────────────────────────
+Gas band_at(const Ctx& c, double x, double y) {
+    const Space& s = *c.s;
+    const Layout& L = c.L;
+    const std::uint32_t sd = s.seed * 7919u + 202u;
+    const double along = x * c.bny - y * c.bnx;
+    double d = x * c.bnx + y * c.bny;
+    d += 0.12 * fbm(along * 0.6 + L.ox[0], L.oy[0], 3, sd + 1);   // the band wanders
+    const double w = c.bw;
+    const double core = std::exp(-(d * d) / (w * w));
+    const double W = 0.05 + 0.3 * s.swirl;
+    const double qx = fbm(x * 1.2 + L.ox[1], y * 1.2 + L.oy[1], std::min(c.oct, 5.0), sd + 2);
+    const double qy = fbm(x * 1.2 + L.ox[2], y * 1.2 + L.oy[2], std::min(c.oct, 5.0), sd + 3);
+    const double wx = x + W * qx, wy = y + W * qy;
+    const double clouds = 0.5 + 0.5 * fbm(wx * 2.0 + L.ox[3], wy * 2.0 + L.oy[3], c.oct, sd + 4, 0.62);
+    const double grain = 0.5 + 0.5 * fbm(x * 40 + L.ox[4], y * 40 + L.oy[4], std::min(c.oct, 4.0), sd + 5, 0.7);
+    Gas out;
+    const double glow = (0.25 + 0.75 * s.gas) * core * (0.35 + 1.3 * clouds * clouds) * (0.75 + 0.5 * grain);
+    const C3 starlight{1.0, 0.88, 0.74};
+    out.emit = starlight * (0.32 * glow) + C3{0.55, 0.65, 1.0} * (0.02 * core);
+    // A few glowing nebulas in the band.
+    const double neb = smoothstep(0.72, 0.95, 0.5 + 0.5 * fbm(wx * 3 + L.ox[5], wy * 3 + L.oy[5], c.oct, sd + 6, 0.6));
+    out.emit += c.ha * (0.35 * neb * core * s.gas);
+    // The Great Rift: dust down the middle of the band, in lanes and knots.
+    const double lanes = ridged(wx * 1.6 + L.ox[6], wy * 1.6 + L.oy[6], c.oct, sd + 7);
+    const double dk = smoothstep(0.35, 0.75, 0.5 + 0.5 * fbm(wx * 1.1 + L.ox[7], wy * 1.1 + L.oy[7], c.oct, sd + 8, 0.6));
+    const double dc = std::exp(-(d * d) / (0.45 * 0.45 * w * w));
+    const double tau = 3.2 * s.dust * dc * (0.7 * dk + 0.8 * std::pow(lanes, 3.0));
+    out.tau = C3{1.0, 1.25, 1.6} * tau;
+    return out;
+}
+
+// s018: far galaxies -- faint smudges, each a tilted disc and a core.
+C3 far_galaxies(const Ctx& c, double x, double y) {
+    const Space& s = *c.s;
+    C3 out;
+    const double cell = 0.22;
+    if (cell / c.spx < 20) return out;
+    const auto ix = static_cast<std::int64_t>(std::floor(x / cell)), iy = static_cast<std::int64_t>(std::floor(y / cell));
+    for (std::int64_t j = iy - 1; j <= iy + 1; ++j)
+        for (std::int64_t i = ix - 1; i <= ix + 1; ++i) {
+            const std::uint32_t h = hash3(i, j, s.seed * 53u + 0xF00Du);
+            if (unit(h) > 0.07) continue;
+            const std::uint32_t h2 = hash3(j, i, h);
+            const double gx = (i + 0.15 + 0.7 * unit(h2)) * cell, gy = (j + 0.15 + 0.7 * unit(hash3(i, j, h2))) * cell;
+            const double a = unit(hash3(i, j, h ^ 77u)) * kPi, e = 0.25 + 0.75 * unit(hash3(i, j, h ^ 99u));
+            const double size = (0.003 + 0.008 * std::pow(unit(hash3(i, j, h ^ 55u)), 3.0)) * std::max(1.0, 2.0 * c.spx / 0.004);
+            const double dx = x - gx, dy = y - gy;
+            const double p = std::cos(a) * dx + std::sin(a) * dy, q = (-std::sin(a) * dx + std::cos(a) * dy) / e;
+            const double r2 = (p * p + q * q) / (size * size);
+            if (r2 > 25) continue;
+            const double b = 0.06 + 0.2 * unit(hash3(i, j, h ^ 11u));
+            out += C3{1.0, 0.86, 0.7} * (b * (std::exp(-r2) + 0.6 * std::exp(-r2 * 12.0)));
+        }
+    return out;
+}
+
 C3 light_at(const Ctx& c, double x, double y) {
-    const Gas g = gas_at(c, x, y);
-    // Behind it all: a faint, dark sky.
+    const SpaceKind kind = c.s->kind;
+    const Gas g = kind == SpaceKind::Galaxy ? galaxy_at(c, x, y) : kind == SpaceKind::Starfield ? band_at(c, x, y) : gas_at(c, x, y);
+    // Behind it all: a faint, dark sky (and, past a galaxy or the band, others far off).
     C3 col{0.004, 0.005, 0.010};
+    if (kind != SpaceKind::Nebula) col += far_galaxies(c, x, y);
     col += g.emit;
     col = col * C3{std::exp(-g.tau.r), std::exp(-g.tau.g), std::exp(-g.tau.b)};
     if (c.v->space.colours == SpaceColours::Palette) col = C3{1, 1, 1} * (0.3 * col.r + 0.5 * col.g + 0.2 * col.b);
     col += stars_at(c, x, y, g.tau, c.s->spikes);
-    col += core_light(c, x, y, g.tau, c.s->spikes);
+    if (kind == SpaceKind::Nebula) col += core_light(c, x, y, g.tau, c.s->spikes);
     if (c.v->space.colours == SpaceColours::Mono) col = C3{1, 1, 1} * (0.2126 * col.r + 0.7152 * col.g + 0.0722 * col.b);
     return col;
 }

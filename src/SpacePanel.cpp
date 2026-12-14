@@ -4,6 +4,7 @@
 #include <gtkmm/label.h>
 #include <gtkmm/separator.h>
 #include <gtkmm/stringlist.h>
+#include <gtkmm/togglebutton.h>
 
 #include <chrono>
 #include <algorithm>
@@ -25,6 +26,10 @@ double field(const core::Space& S, const std::string& k) {
     if (k == "swirl") return S.swirl;
     if (k == "glow") return S.glow;
     if (k == "core") return S.core;
+    if (k == "arms") return S.arms;
+    if (k == "twist") return S.twist;
+    if (k == "tilt") return S.tilt;
+    if (k == "turn") return S.turn > 180 ? S.turn - 180 : S.turn;   // a disc looks the same turned half round
     return 0;
 }
 Gdk::RGBA to_rgba(core::Rgb c) {
@@ -36,32 +41,35 @@ core::Rgb from_rgba(const Gdk::RGBA& r) {
     const auto b = [](double x) { return static_cast<std::uint8_t>(std::lround(std::clamp(x, 0.0, 1.0) * 255)); };
     return {b(r.get_red()), b(r.get_green()), b(r.get_blue())};
 }
+constexpr core::SpaceKind kKinds[] = {core::SpaceKind::Nebula, core::SpaceKind::Galaxy, core::SpaceKind::Starfield};
 core::Rgb custom(const core::Space& S, int i) { return i == 0 ? S.custom_ha : i == 1 ? S.custom_o3 : S.custom_s2; }
 }  // namespace
 
-Gtk::Box* SpacePanel::slider(const char* label, const std::string& key, const char* tip) {
+void SpacePanel::slider(const std::string& key, double lo, double hi, double step, double scale_by,
+                        std::array<const char*, 3> labels, std::array<const char*, 3> tips) {
     auto* s = Gtk::make_managed<widgets::Scale>("shell.space." + key);
-    s->set_range(0, 100);
-    s->set_increments(1, 5);
+    s->set_range(lo, hi);
+    s->set_increments(step, step * 5);
     s->set_draw_value(false);
     s->set_hexpand(true);
-    s->set_tooltip_text(tip);
-    s->signal_value_changed().connect([this, s, key] {
-        if (!m_syncing) core::doc::space_set(m_journal, m_doc, key, s->get_value() / 100.0);
+    s->signal_value_changed().connect([this, s, key, scale_by] {
+        if (!m_syncing) core::doc::space_set(m_journal, m_doc, key, s->get_value() / scale_by);
     });
-    m_sliders.push_back({key, s});
     auto row = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
-    auto lab = Gtk::make_managed<Gtk::Label>(label);
+    auto lab = Gtk::make_managed<Gtk::Label>(labels[0] ? labels[0] : labels[1] ? labels[1] : labels[2]);
     lab->set_xalign(0.0f);
     lab->set_width_chars(11);
     row->append(*lab);
     row->append(*s);
-    return row;
+    m_body.append(*row);
+    m_sliders.push_back({key, s, row, lab, scale_by, {labels[0], labels[1], labels[2]}, {tips[0], tips[1], tips[2]}});
 }
 
 SpacePanel::SpacePanel(core::Document& doc, core::DocJournal& journal)
     : m_doc(doc), m_journal(journal),
       m_body("shell.space.body", Gtk::Orientation::VERTICAL, 6),
+      m_kinds("shell.space.kinds", Gtk::Orientation::HORIZONTAL, 0),
+      m_title("shell.space.title"),
       m_new("shell.space.new"),
       m_scheme("shell.space.scheme"),
       m_custom("shell.space.custom", Gtk::Orientation::HORIZONTAL, 8),
@@ -73,12 +81,30 @@ SpacePanel::SpacePanel(core::Document& doc, core::DocJournal& journal)
     m_body.set_margin(6);
     m_body.set_size_request(320, -1);
 
+    // s018: what to paint.
+    m_kinds.add_css_class("linked");
+    Gtk::ToggleButton* first = nullptr;
+    for (auto k : kKinds) {
+        auto t = Gtk::make_managed<Gtk::ToggleButton>(std::string(core::space_kind_name(k)));
+        t->set_hexpand(true);
+        t->set_tooltip_text(k == core::SpaceKind::Nebula ? "A glowing cloud of gas lit by young stars, like Orion"
+                            : k == core::SpaceKind::Galaxy ? "A spiral galaxy: arms of young stars round an old yellow core"
+                                                           : "The Milky Way from inside: a band of stars split by dust");
+        if (first) t->set_group(*first); else first = t;
+        t->signal_toggled().connect([this, t, k] {
+            if (!m_syncing && t->get_active()) core::doc::space_kind(m_journal, m_doc, k);
+        });
+        m_kinds.append(*t);
+    }
+    m_body.append(m_kinds);
+
     auto top = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
-    auto* h = heading("Nebula");
-    h->set_hexpand(true);
-    top->append(*h);
+    m_title.set_xalign(0.0f);
+    m_title.add_css_class("heading");
+    m_title.set_hexpand(true);
+    top->append(m_title);
     m_new.set_label("New scene");
-    m_new.set_tooltip_text("Another nebula from the same recipe");
+    m_new.set_tooltip_text("Another one from the same recipe");
     m_new.signal_clicked().connect([this] {
         const auto t = static_cast<std::uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
         core::doc::space_seed(m_journal, m_doc, (t ^ (t >> 13)) % 100000 + 1);
@@ -86,15 +112,34 @@ SpacePanel::SpacePanel(core::Document& doc, core::DocJournal& journal)
     top->append(m_new);
     m_body.append(*top);
 
-    m_body.append(*slider("Gas", "gas", "How much glowing gas, and how far the cloud spreads"));
-    m_body.append(*slider("Swirl", "swirl", "How strongly the gas is stirred: calm billows to twisted streamers"));
-    m_body.append(*slider("Dust", "dust", "Dark lanes of cold dust in front of the glow"));
-    m_body.append(*slider("Stars", "stars", "How many stars are scattered through the field"));
-
+    //            key      range         labels: nebula, galaxy, starfield
+    slider("arms", 2, 6, 1, 1, {nullptr, "Arms", nullptr}, {nullptr, "How many spiral arms", nullptr});
+    slider("twist", 0, 100, 1, 100, {nullptr, "Twist", nullptr},
+           {nullptr, "How tightly the arms wind: open and loose to tightly coiled", nullptr});
+    slider("tilt", 0, 100, 1, 100, {nullptr, "Tilt", nullptr},
+           {nullptr, "Face on, or tipped towards edge on, where the dust shows as one dark lane", nullptr});
+    slider("turn", 0, 180, 1, 1, {nullptr, "Turn", "Angle"},
+           {nullptr, "How the galaxy lies on the sky", "Which way the Milky Way's band runs"});
+    slider("gas", 0, 100, 1, 100, {"Gas", "Disc", "Milky Way"},
+           {"How much glowing gas, and how far the cloud spreads", "How bright the disc and its arms are",
+            "How broad and bright the band of the Milky Way is"});
+    slider("swirl", 0, 100, 1, 100, {"Swirl", "Ragged", "Swirl"},
+           {"How strongly the gas is stirred: calm billows to twisted streamers",
+            "Smooth arms, or broken into spurs and feathers", "How the band's star clouds and dust are stirred"});
+    slider("dust", 0, 100, 1, 100, {"Dust", "Dust", "Dust"},
+           {"Dark lanes of cold dust in front of the glow", "Dust lanes along the arms' inner edges",
+            "The dark rift of dust down the band"});
+    slider("stars", 0, 100, 1, 100, {"Stars", "Stars", "Stars"},
+           {"How many stars are scattered through the field", "How many foreground stars",
+            "How many stars (they crowd towards the band)"});
     m_body.append(*Gtk::make_managed<Gtk::Separator>());
     m_body.append(*heading("Light"));
-    m_body.append(*slider("Young stars", "core", "The hot young stars at the heart: how bright, how far their light reaches"));
-    m_body.append(*slider("Glow", "glow", "The exposure: faint and moody to blazing"));
+    slider("core", 0, 100, 1, 100, {"Young stars", "Core", nullptr},
+           {"The hot young stars at the heart: how bright, how far their light reaches",
+            "The bulge of old yellow stars at the centre", nullptr});
+    slider("glow", 0, 100, 1, 100, {"Glow", "Glow", "Glow"},
+           {"The exposure: faint and moody to blazing", "The exposure: faint and moody to blazing",
+            "The exposure: faint and moody to blazing"});
 
     m_body.append(*Gtk::make_managed<Gtk::Separator>());
     m_body.append(*heading("Colours"));
@@ -154,9 +199,6 @@ SpacePanel::SpacePanel(core::Document& doc, core::DocJournal& journal)
     m_hint.set_max_width_chars(40);
     m_hint.set_xalign(0.0f);
     m_hint.add_css_class("dim-label");
-    m_hint.set_text("An emission nebula: young stars light a cloud of hydrogen, which glows red, and oxygen "
-                    "near them glows teal; dust in front makes the dark lanes. Drag to pan, scroll to zoom: "
-                    "the gas has detail all the way down. Space flies a tour.");
     m_body.append(m_hint);
     set_child(m_body);
     refresh();
@@ -173,10 +215,28 @@ void SpacePanel::refresh() {
     for (int i = 0; i < 3; ++i)
         if (!(from_rgba(m_gas[i].get_rgba()) == custom(v.space, i))) m_gas[i].set_rgba(to_rgba(custom(v.space, i)));
     m_custom.set_visible(v.space.colours == core::SpaceColours::Custom);
+    const int k = static_cast<int>(v.space.kind);
+    int i = 0;
+    for (auto* c = m_kinds.get_first_child(); c; c = c->get_next_sibling(), ++i)
+        if (auto* t = dynamic_cast<Gtk::ToggleButton*>(c)) t->set_active(kKinds[i] == v.space.kind);
+    m_title.set_text(std::string(core::space_kind_name(v.space.kind)));
     for (auto& s : m_sliders) {
-        const double want = field(v.space, s.key) * 100.0;
+        const double want = field(v.space, s.key) * s.scale_by;
         if (std::fabs(s.scale->get_value() - want) > 1e-9) s.scale->set_value(want);
+        s.row->set_visible(s.labels[k] != nullptr);
+        if (s.labels[k]) { s.label->set_text(s.labels[k]); s.scale->set_tooltip_text(s.tips[k]); }
     }
+    static const char* hints[] = {
+        "An emission nebula: young stars light a cloud of hydrogen, which glows red, and oxygen near them "
+        "glows teal; dust in front makes the dark lanes. Drag to pan, scroll to zoom: the gas has detail "
+        "all the way down. Space flies a tour.",
+        "A spiral galaxy: its arms are density waves, logarithmic spirals where gas piles up and new stars "
+        "form, blue with pink knots of glowing hydrogen; the core is old yellow stars. Zoom in and its own "
+        "stars come out.",
+        "The Milky Way from inside: the band is the disc of our own galaxy seen edge on, the light of "
+        "billions of stars too faint to see one by one, split by the Great Rift of dust. The smudges "
+        "are other galaxies."};
+    m_hint.set_text(hints[k]);
     m_spikes.set_active(v.space.spikes);
     m_syncing = false;
 }

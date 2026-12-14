@@ -163,7 +163,17 @@ const char* kSpace =
     "green-gold, oxygen blue, so the chemistry can be read off the picture. "
     "Astronomers choose these false colours freely, and so can you: the other schemes "
     "(Ember, Ice, Rose, Emerald, Mono) and <i>Custom</i> give each gas a colour of your "
-    "choosing.\n\n";
+    "choosing.\n\n"
+    "<b>Galaxies.</b> A spiral's arms are not fixed things but <i>density waves</i> "
+    "(Lin and Shu, 1964): a traffic jam that stars and gas move through. Gas piles up "
+    "there, so new stars are born along the arms, blue and short-lived, with pink knots "
+    "where they light their hydrogen and dust on the inner edge where the gas is "
+    "squeezed first. Each arm is a <i>logarithmic spiral</i>, θ = ln r / tan φ, the "
+    "curve of the nautilus shell: it looks the same at every scale, turned. φ, the "
+    "pitch, is <i>Twist</i>. The old stars sit in the yellow bulge at the centre.\n\n"
+    "<b>The Milky Way</b> is our own galaxy seen from inside its disc: a band of the "
+    "light of billions of stars too faint to see one by one, split by the Great Rift, "
+    "dust between us and the centre. The faint smudges beyond it are other galaxies.\n\n";
 
 const char* kLand =
     "<b>Landscape: fractal terrain</b>\n"

@@ -122,6 +122,8 @@ std::string encode_view(const View& v) {
     sp["swirl"] = v.space.swirl; sp["glow"] = v.space.glow;   sp["core"] = v.space.core;
     sp["colours"] = std::string(space_colours_name(v.space.colours));
     sp["spikes"] = v.space.spikes;
+    sp["arms"] = v.space.arms;   sp["twist"] = v.space.twist;   // s018
+    sp["tilt"] = v.space.tilt;   sp["turn"] = v.space.turn;
     for (auto [name, c] : {std::pair<const char*, Rgb>{"custom_ha", v.space.custom_ha}, {"custom_o3", v.space.custom_o3},
                            {"custom_s2", v.space.custom_s2}})
         sp[name] = {c.r, c.g, c.b};
@@ -230,6 +232,12 @@ std::optional<View> decode_view(const std::string& text, std::string* error) {
             *field = std::clamp(*field, 0.0, 1.0);
         }
         take(sp, "spikes", S.spikes);
+        double arms = S.arms;   // s018
+        take(sp, "arms", arms);
+        S.arms = static_cast<int>(std::lround(std::clamp(arms, 2.0, 6.0)));
+        take(sp, "twist", S.twist); S.twist = std::clamp(S.twist, 0.0, 1.0);
+        take(sp, "tilt", S.tilt);   S.tilt = std::clamp(S.tilt, 0.0, 1.0);
+        take(sp, "turn", S.turn);   S.turn = std::fmod(std::fmod(S.turn, 360.0) + 360.0, 360.0);
         for (auto [name, c] : {std::pair<const char*, Rgb*>{"custom_ha", &S.custom_ha}, {"custom_o3", &S.custom_o3},
                                {"custom_s2", &S.custom_s2}})
             if (sp.contains(name) && sp[name].is_array() && sp[name].size() == 3 && finite_num(sp[name][0]) &&

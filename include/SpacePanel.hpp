@@ -2,7 +2,8 @@
 // SpacePanel -- s017: the space scene's controls, in a popover off a header
 // button that shows only while the family is Space.
 //
-//   * New scene draws another nebula from the same recipe (seed).
+//   * s018: what to paint: a Nebula, a Galaxy or a Starfield.
+//   * New scene draws another from the same recipe (seed).
 //   * The gas: how much, how stirred; the dust lanes; the field stars.
 //   * The light: the young stars' brightness, the exposure (glow).
 //   * Colours: a scheme (Natural, Hubble, Ember, Ice, Rose, Emerald, Mono,
@@ -16,6 +17,7 @@
 #include <gtkmm/popover.h>
 #include <gtkmm/switch.h>
 
+#include <array>
 #include <string>
 #include <vector>
 
@@ -28,11 +30,23 @@ public:
     void refresh();
 
 private:
-    struct Slider { std::string key; widgets::Scale* scale; };
+    // A slider shows for the kinds it has a label for (nebula, galaxy,
+    // starfield; nullptr = hidden there), its label and tip changing with it.
+    struct Slider {
+        std::string key;
+        widgets::Scale* scale;
+        Gtk::Box* row;
+        Gtk::Label* label;
+        double scale_by;
+        const char* labels[3];
+        const char* tips[3];
+    };
     core::Document&   m_doc;
     core::DocJournal& m_journal;
     bool              m_syncing = false;
     widgets::Box      m_body;
+    widgets::Box      m_kinds;
+    widgets::Label    m_title;
     widgets::Button   m_new;
     widgets::DropDown m_scheme;
     widgets::Box      m_custom;
@@ -41,7 +55,8 @@ private:
     Gtk::Switch       m_spikes;
     std::vector<Slider> m_sliders;
     widgets::Label    m_hint;
-    Gtk::Box* slider(const char* label, const std::string& key, const char* tip);
+    void slider(const std::string& key, double lo, double hi, double step, double scale_by,
+                std::array<const char*, 3> labels, std::array<const char*, 3> tips);
 };
 
 }  // namespace benoit

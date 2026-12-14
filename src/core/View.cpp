@@ -356,16 +356,25 @@ bool space_set(DocJournal& j, Document& d, const std::string& name, double x) {
     View v = d.view();
     Space& S = v.space;
     if (!std::isfinite(x)) return false;
-    x = std::clamp(x, 0.0, 1.0);
+    const double u = std::clamp(x, 0.0, 1.0);
     std::string label;
-    if (name == "gas")        { S.gas = x;   label = "Gas"; }
-    else if (name == "dust")  { S.dust = x;  label = "Dust"; }
-    else if (name == "stars") { S.stars = x; label = "Stars"; }
-    else if (name == "swirl") { S.swirl = x; label = "Swirl"; }
-    else if (name == "glow")  { S.glow = x;  label = "Glow"; }
-    else if (name == "core")  { S.core = x;  label = "Young stars"; }
+    if (name == "arms")       { S.arms = static_cast<int>(std::lround(std::clamp(x, 2.0, 6.0))); label = "Arms"; }   // s018
+    else if (name == "turn")  { S.turn = std::fmod(std::fmod(x, 360.0) + 360.0, 360.0); label = "Turn"; }
+    else if (name == "twist") { S.twist = u; label = "Twist"; }
+    else if (name == "tilt")  { S.tilt = u; label = "Tilt"; }
+    else if (name == "gas")   { S.gas = u;   label = "Gas"; }
+    else if (name == "dust")  { S.dust = u;  label = "Dust"; }
+    else if (name == "stars") { S.stars = u; label = "Stars"; }
+    else if (name == "swirl") { S.swirl = u; label = "Swirl"; }
+    else if (name == "glow")  { S.glow = u;  label = "Glow"; }
+    else if (name == "core")  { S.core = u;  label = "Young stars"; }
     else return false;
     return write(j, d, label, v, "space" + name);
+}
+bool space_kind(DocJournal& j, Document& d, SpaceKind k) {
+    View v = d.view();
+    v.space.kind = k;
+    return write(j, d, std::string(space_kind_name(k)), v);
 }
 bool space_colours(DocJournal& j, Document& d, SpaceColours c) {
     View v = d.view();
@@ -661,6 +670,8 @@ const std::vector<Verb>& verbs() {
         {"space_set",      [](DocJournal& j, Document& d) { space_set(j, d, "dust", 0.8); space_set(j, d, "dust", 0.9); }},
         {"space_colours",  [](DocJournal& j, Document& d) { space_colours(j, d, SpaceColours::Hubble); }},
         {"space_spikes",   [](DocJournal& j, Document& d) { space_spikes(j, d, false); }},
+        {"space_kind",     [](DocJournal& j, Document& d) { space_kind(j, d, SpaceKind::Galaxy); }},
+        {"space_arms",     [](DocJournal& j, Document& d) { space_set(j, d, "arms", 4); space_set(j, d, "tilt", 0.6); }},
         {"space_custom",   [](DocJournal& j, Document& d) { space_custom(j, d, 1, Rgb{10, 200, 90}); }},
         {"home",           [](DocJournal& j, Document& d) { zoom_at(j, d, 0, 0, W, H, 4.0); home(j, d); }},
     };

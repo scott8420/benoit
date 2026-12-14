@@ -233,9 +233,12 @@ bool land_photo_colours(DocJournal& j, Document& d, bool on);
 // s017 -- space. Each control is a step; slider drags merge per control
 // ("space<name>"). space_seed draws a new scene (one step).
 bool space_seed(DocJournal& j, Document& d, std::uint32_t seed);
-// name: gas, dust, stars, swirl, glow, core (each 0 .. 1)
+// name: gas, dust, stars, swirl, glow, core, twist, tilt (each 0 .. 1);
+// s018: arms (2 .. 6, whole), turn (degrees, wraps)
 bool space_set(DocJournal& j, Document& d, const std::string& name, double value);
 bool space_colours(DocJournal& j, Document& d, SpaceColours c);
+// s018: nebula, galaxy or starfield (one step; each keeps its own settings).
+bool space_kind(DocJournal& j, Document& d, SpaceKind k);
 bool space_spikes(DocJournal& j, Document& d, bool on);
 // A custom gas colour (which: 0 hydrogen, 1 oxygen, 2 sulphur); it turns the
 // Custom scheme on. Picks of one colour merge ("spacecustom<which>").

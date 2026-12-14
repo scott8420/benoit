@@ -12,6 +12,7 @@
 #include <glibmm/variant.h>
 
 #include <cmath>
+#include <cctype>
 #include <format>
 
 // Shell_helpers.cpp -- HELPERS. Reusable orchestration called from zones,
@@ -141,7 +142,9 @@ void Shell::update_status() {  // helper
         if (m_photos.get(v.trap.photo)) s += "   from the photo";
         if (const auto n = v.land.figures.size()) s += std::format("   {} figure{}", n, n == 1 ? "" : "s");
     } else if (v.family == core::Family::Space) {   // s017
-        s += std::format("   {} nebula   {}", core::space_colours_name(v.space.colours), mag_text(v.magnification()));
+        std::string kind{core::space_kind_name(v.space.kind)};
+        kind[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(kind[0])));
+        s += std::format("   {} {}   {}", core::space_colours_name(v.space.colours), kind, mag_text(v.magnification()));
     } else
     s += "   " + mag_text(framed ? core::home_of(v).span / v.span : v.magnification());
     if (v.family == core::Family::Ifs)

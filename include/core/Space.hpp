@@ -32,6 +32,15 @@
 // brightly the gas glows), or Custom (three colours you pick).
 // Bundles save the scheme by name, so the enum order is free.
 //
+// ── s018: galaxies and starfields ────────────────────────────────────────
+// Galaxy: a spiral seen at a tilt. Its arms are logarithmic spirals (the
+// density waves of Lin and Shu: theta = ln(r) / tan(pitch)), ragged with
+// warped noise; old yellow stars in the bulge, young blue ones along the
+// arms with pink knots where new stars light their hydrogen, and dust lanes
+// on the arms' inner edges. Starfield: the Milky Way seen from inside, a
+// band of unresolved starlight split by dark dust, the stars thickening
+// towards it, and far galaxies as faint smudges.
+//
 // ── the camera ─────────────────────────────────────────────────────────────
 // The plane's: (cx, cy) the centre, span the height of the window -- so pan,
 // zoom, box zoom, tiled export and flights all work as for the Mandelbrot.
@@ -49,7 +58,7 @@ namespace benoit::core {
 
 struct View;
 
-enum class SpaceKind { Nebula };
+enum class SpaceKind { Nebula, Galaxy, Starfield };
 std::string_view space_kind_name(SpaceKind k);
 bool space_kind_from_name(std::string_view s, SpaceKind& out);
 
@@ -72,6 +81,12 @@ struct Space {
     double core  = 0.5;   // 0 .. 1
     SpaceColours colours = SpaceColours::Natural;
     bool   spikes = true;  // diffraction spikes on the bright stars (a telescope's)
+    // s018 -- a spiral galaxy (kind Galaxy). swirl makes its arms ragged,
+    // gas is how bright its disc is, core the bulge; dust and stars as ever.
+    int    arms  = 2;      // 2 .. 6
+    double twist = 0.5;    // 0 open arms .. 1 tightly wound
+    double tilt  = 0.35;   // 0 face on .. 1 nearly edge on (78 degrees)
+    double turn  = 30;     // degrees: how the galaxy (or the Milky Way's band) lies
     // Custom colours: hydrogen-alpha, oxygen [O III], sulphur [S II]. Picking
     // one turns the Custom scheme on. They start as Natural's.
     Rgb    custom_ha{255, 41, 77}, custom_o3{26, 230, 204}, custom_s2{217, 13, 20};

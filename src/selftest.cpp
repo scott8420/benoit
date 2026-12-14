@@ -1824,6 +1824,102 @@ int main() {
     }
 
     {
+        std::cout << "\n-- s018: galaxies and starfields --\n";
+        using core::SpaceKind;
+        core::View g = core::home_of(core::View{}, core::Family::Space);
+        g.space.kind = SpaceKind::Galaxy;
+        g.space.stars = 0;          // the galaxy's own light only
+        g.space.spikes = false;
+        const double px = g.span / 300;
+        const auto lum = [](const core::Light& l) { return 0.2126 * l.r + 0.7152 * l.g + 0.0722 * l.b; };
+        check("galaxy: named and found by name", [] {
+            SpaceKind k = SpaceKind::Nebula;
+            return core::space_kind_from_name("Galaxy", k) && k == SpaceKind::Galaxy &&
+                   core::space_kind_from_name("Starfield", k) && k == SpaceKind::Starfield;
+        }());
+        const double centre = lum(core::space_light(g, 0, 0, px));
+        const double mid = lum(core::space_light(g, 0.4, 0.1, px)), far = lum(core::space_light(g, 1.45, 0.0, px));
+        check("galaxy: brightest at the core, fading outward", centre > 4 * mid && mid > 3 * far);
+        const core::Light cl = core::space_light(g, 0, 0, px);
+        check("galaxy: the core is old yellow stars (red over blue)", cl.r > 1.2 * cl.b);
+        // Around a ring the arms come and go: m arms, m bright crossings.
+        const auto ring_peaks = [&](core::View w, double r) {
+            w.space.dust = 0; w.space.swirl = 0;
+            std::vector<double> l;
+            for (int i = 0; i < 360; ++i) {
+                const double a = i * 3.14159265358979 / 180;
+                const double u = r * std::cos(a), v = r * std::sin(a) * std::cos(w.space.tilt * 78 * 3.14159265358979 / 180);
+                const double t = w.space.turn * 3.14159265358979 / 180;
+                l.push_back(lum(core::space_light(w, std::cos(t) * u - std::sin(t) * v, std::sin(t) * u + std::cos(t) * v, px)));
+            }
+            std::vector<double> sm(360, 0.0);   // smoothed over 25 degrees: the arms, not their clumps
+            for (int i = 0; i < 360; ++i)
+                for (int k = -12; k <= 12; ++k) sm[i] += l[(i + k + 360) % 360] / 25;
+            l = sm;
+            double lo = *std::min_element(l.begin(), l.end()), hi = *std::max_element(l.begin(), l.end());
+            const double mid_l = 0.5 * (lo + hi);
+            int peaks = 0;
+            for (int i = 0; i < 360; ++i) peaks += l[i] < mid_l && l[(i + 1) % 360] >= mid_l;
+            return peaks;
+        };
+        core::View g2 = g; g2.space.arms = 2;
+        core::View g4 = g; g4.space.arms = 4;
+        const int p2 = ring_peaks(g2, 0.5), p4 = ring_peaks(g4, 0.5);
+        std::cout << "  (arms crossed on a ring: " << p2 << " for 2, " << p4 << " for 4)\n";
+        check("galaxy: two arms cross a ring twice, four arms four times", p2 == 2 && p4 == 4);
+        core::View clear = g, dusty = g;
+        clear.space.dust = 0; dusty.space.dust = 1;
+        double dl = 0, cl2 = 0;
+        for (int i = 0; i < 100; ++i) {
+            const double a = i * 0.0628, r = 0.25 + 0.003 * i;
+            dl += lum(core::space_light(dusty, r * std::cos(a), r * std::sin(a), px));
+            cl2 += lum(core::space_light(clear, r * std::cos(a), r * std::sin(a), px));
+        }
+        check("galaxy: dust darkens the arms", dl < 0.9 * cl2);
+        core::View edge = g; edge.space.tilt = 1.0; edge.space.turn = 0; edge.space.dust = 1;
+        const double lane = lum(core::space_light(edge, 0.15, 0.0, px));
+        const double above = lum(core::space_light(edge, 0.15, 0.06, px));
+        check("galaxy: edge on, a dark lane of dust down the middle", lane < above);
+        core::View face = g; face.space.tilt = 0;
+        check("galaxy: tilted, it is thinner than face on",
+              lum(core::space_light(edge, 0.0, 0.35, px)) < 0.3 * lum(core::space_light(face, 0.0, 0.35, px)));
+        // Starfield: the band is bright, and the stars crowd towards it.
+        core::View f = g; f.space.kind = SpaceKind::Starfield; f.space.turn = 0; f.space.dust = 0;
+        f.space.stars = 0.5;
+        const double in_band = lum(core::space_light(f, 0.3, 0.0, px)) + lum(core::space_light(f, -0.4, 0.05, px));
+        core::View fg = f; fg.space.stars = 0;
+        const double band = lum(core::space_light(fg, 0.3, 0.0, px)), off = lum(core::space_light(fg, 0.3, 1.3, px));
+        check("starfield: the band glows, the sky beside it is dark", band > 5 * off);
+        (void)in_band;
+        core::Image img;
+        core::render_space(f, 300, 300, 0, 0, 300, 300, img);
+        const auto bright_rows = [&](int y0, int y1) {
+            int n = 0;
+            for (int y = y0; y < y1; ++y)
+                for (int x = 0; x < 300; ++x) {
+                    const auto p = img.px[static_cast<std::size_t>(y) * 300 + x];
+                    n += ((p >> 16) & 255) > 220 && ((p >> 8) & 255) > 220;
+                }
+            return n;
+        };
+        check("starfield: more stars in the band than far from it", bright_rows(130, 170) > 2 * bright_rows(0, 40));
+        // The verbs.
+        core::Document d;
+        core::DocJournal j(d);
+        d.set_door([&] { return j.open(); });
+        { core::Document::Loading ld(d); d.put(core::Document::kView, g); }
+        check("space verb: Galaxy", core::doc::space_kind(j, d, SpaceKind::Starfield) && d.view().space.kind == SpaceKind::Starfield);
+        check("space verb: arms are whole, 2 .. 6", core::doc::space_set(j, d, "arms", 9.4) && d.view().space.arms == 6 &&
+                                                    core::doc::space_set(j, d, "arms", 3.4) && d.view().space.arms == 3);
+        check("space verb: turn wraps", core::doc::space_set(j, d, "turn", -30) && d.view().space.turn == 330);
+        check("space verb: tilt clamps", core::doc::space_set(j, d, "tilt", 2) && d.view().space.tilt == 1);
+        core::View sv = d.view();
+        sv.space.twist = 0.8; sv.space.arms = 5; sv.space.turn = 12.5; sv.space.tilt = 0.4;
+        const auto back = core::decode_view(core::encode_view(sv));
+        check("bundle: the galaxy's shape round-trips", back && back->space == sv.space);
+    }
+
+    {
         std::cout << "\n-- s005: the .benoit bundle --\n";
         namespace fs = std::filesystem;
         using core::View;
