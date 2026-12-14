@@ -120,6 +120,7 @@ struct SpaceRenderOptions {
     int step = 1;                               // >1: a coarse preview
     const std::atomic<bool>* cancel = nullptr;
     int supersample = 1;                        // export: samples per output pixel (stars stay a pixel wide)
+    std::atomic<int>* rows_done = nullptr;      // s019: +1 per sample row finished (progress)
 };
 
 // Render the W x H frame of `v` (family Space), but only its rectangle

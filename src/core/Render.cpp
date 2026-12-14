@@ -116,7 +116,7 @@ bool render(const View& v, int w, int h, Image& out, const RenderOptions& opt) {
     // s017: a sky -- nebulas and stars (core/Space).
     if (v.family == Family::Space) {
         SpaceRenderOptions so;
-        so.threads = opt.threads; so.step = opt.step; so.cancel = opt.cancel;
+        so.threads = opt.threads; so.step = opt.step; so.cancel = opt.cancel; so.rows_done = opt.rows_done;
         return render_space(v, w, h, 0, 0, w, h, out, so);
     }
 
@@ -143,6 +143,7 @@ bool render(const View& v, int w, int h, Image& out, const RenderOptions& opt) {
                 for (int y = y0; y < y1; ++y)
                     std::fill_n(out.px.begin() + static_cast<std::ptrdiff_t>(y) * w + x0, x1 - x0, c);
             }
+            if (opt.rows_done) opt.rows_done->fetch_add(1, std::memory_order_relaxed);
         }
     };
 

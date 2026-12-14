@@ -949,6 +949,7 @@ bool render_space(const View& v, int W, int H, int x0, int y0, int tw, int th, I
                 for (int yy = ya; yy < yb; ++yy)
                     std::fill_n(out.px.begin() + static_cast<std::ptrdiff_t>(yy) * tw + xa, xb - xa, col);
             }
+            if (opt.rows_done) opt.rows_done->fetch_add(1, std::memory_order_relaxed);
         }
     };
     if (n == 1) work(0);

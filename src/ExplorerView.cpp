@@ -9,6 +9,7 @@
 #include <gtkmm/gesturedrag.h>
 #include <gdk/gdkkeysyms.h>
 
+#include <algorithm>
 #include <chrono>
 #include <thread>
 #include <cmath>
@@ -227,6 +228,7 @@ void ExplorerView::worker_loop(std::stop_token st) {
             m_job.reset();
             m_cancel = false;
         }
+        if (!m_busy.exchange(true)) m_busy_since = clock::now().time_since_epoch().count();
         // s017: the sky is the heaviest CPU picture, so it gets a middle pass
         // too -- something sharp-ish within a moment, the full one after.
         const bool sky = job.view.family == core::Family::Space;
@@ -242,6 +244,12 @@ void ExplorerView::worker_loop(std::stop_token st) {
             opt.threads = std::max(1, static_cast<int>(std::thread::hardware_concurrency()) - 1);
             opt.cancel = &m_cancel;
             opt.photo  = job.photo.get();
+            m_rows = 0;
+            m_rows_total = (job.h + step - 1) / step;
+            m_pass_step = step;
+            opt.rows_done = &m_rows;
+            m_reports = job.view.family != core::Family::Ifs && job.view.family != core::Family::Decode &&
+                        job.view.family != core::Family::Landscape;
             if (!core::render(job.view, job.w, job.h, img, opt)) break;   // superseded
             const double ms = std::chrono::duration<double, std::milli>(clock::now() - t0).count();
             {
@@ -250,7 +258,24 @@ void ExplorerView::worker_loop(std::stop_token st) {
             }
             m_dispatch.emit();
         }
+        {   // s019: idle, unless another request is already waiting
+            std::lock_guard lk(m_mx);
+            if (!m_job) m_busy = false;
+        }
     }
+}
+
+ExplorerView::Progress ExplorerView::progress() const {
+    Progress p;
+    p.busy = m_busy.load();
+    if (!p.busy) return p;
+    using clock = std::chrono::steady_clock;
+    p.seconds = std::chrono::duration<double>(clock::now().time_since_epoch() -
+                                              clock::duration(m_busy_since.load())).count();
+    const int total = m_rows_total.load();
+    p.frac = total > 0 && m_reports.load() ? std::clamp(static_cast<double>(m_rows.load()) / total, 0.0, 1.0) : -1;
+    p.sharpening = m_pass_step.load() == 1;
+    return p;
 }
 
 void ExplorerView::on_done() {

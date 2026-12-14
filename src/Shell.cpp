@@ -29,6 +29,8 @@ Shell::Shell()
       m_menu_button("shell.menu_button"),
       m_overlay("shell.overlay"),
       m_status("shell.status"),
+      m_busy_box("shell.busy", Gtk::Orientation::VERTICAL, 4),
+      m_busy_text("shell.busy.text"),
       m_scrim("shell.drawers.scrim", Gtk::Orientation::VERTICAL),
       m_left_tab("shell.drawers.left_tab"),
       m_right_tab("shell.drawers.right_tab"),
@@ -41,7 +43,7 @@ Shell::Shell()
     set_name("shell.window");
 }
 
-Shell::~Shell() = default;
+Shell::~Shell() { m_busy_tick.disconnect(); }   // s019: the render indicator's poll stops first
 
 // The ordered pass: load the document, construct the window, bind actions and
 // the model hooks, paint.

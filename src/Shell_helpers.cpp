@@ -129,6 +129,25 @@ void Shell::sync_controls() {  // helper
     m_painting = false;
 }
 
+// s019: the render indicator. Polled (cheap: a few atomics) every 120 ms.
+bool Shell::on_busy_tick() {  // helper
+    const auto p = m_explorer.cpu_active() ? m_explorer.progress() : ExplorerView::Progress{};
+    const bool show = p.busy && p.seconds > 0.4 && !m_flying;
+    if (show != m_busy_box.get_visible()) m_busy_box.set_visible(show);
+    if (!show) { if (m_busy_spin.get_spinning()) m_busy_spin.stop(); return true; }
+    if (!m_busy_spin.get_spinning()) m_busy_spin.start();
+    const char* what = p.sharpening ? "Rendering" : "Previewing";
+    if (p.frac >= 0) {
+        m_busy_text.set_text(std::format("{} {:.0f}%", what, 100 * p.frac));
+        m_busy_bar.set_fraction(p.frac);
+        m_busy_bar.set_visible(true);
+    } else {
+        m_busy_text.set_text(std::format("{}…", what));
+        m_busy_bar.set_visible(false);
+    }
+    return true;
+}
+
 // The readout, bottom-left on the canvas.
 void Shell::update_status() {  // helper
     const core::View v = m_explorer.shown();   // s010: the flight's view while flying

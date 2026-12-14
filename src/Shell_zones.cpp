@@ -32,6 +32,24 @@ void Shell::build_shell() {  // zone: window + header + canvas
     m_status.set_can_target(false);   // the pointer goes through to the canvas
     m_overlay.add_overlay(m_status);
     m_overlay.add_overlay(m_preview);
+    // s019: the render indicator, top-right; shown only once a render has
+    // taken a moment, so quick pictures never flash it.
+    {
+        auto row = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
+        row->append(m_busy_spin);
+        row->append(m_busy_text);
+        m_busy_box.append(*row);
+        m_busy_bar.set_size_request(150, -1);
+        m_busy_box.append(m_busy_bar);
+        m_busy_box.add_css_class("explorer-status");
+        m_busy_box.set_halign(Gtk::Align::END);
+        m_busy_box.set_valign(Gtk::Align::START);
+        m_busy_box.set_margin(10);
+        m_busy_box.set_can_target(false);
+        m_busy_box.set_visible(false);
+        m_overlay.add_overlay(m_busy_box);
+        m_busy_tick = Glib::signal_timeout().connect(sigc::mem_fun(*this, &Shell::on_busy_tick), 120);
+    }
 
     build_drawers();
     set_child(m_overlay);

@@ -1770,6 +1770,20 @@ int main() {
         core::Image plain;
         core::render(v, 160, 100, plain);
         check("space: render() draws it", plain.px == whole.px);
+        {   // s019: progress -- one count per sample row, coarse or full.
+            std::atomic<int> rows{0};
+            core::RenderOptions ro; ro.rows_done = &rows;
+            core::Image tmp;
+            core::render(v, 160, 100, tmp, ro);
+            const int full = rows.load();
+            rows = 0; ro.step = 4;
+            core::render(v, 160, 100, tmp, ro);
+            core::View m = core::View{};
+            std::atomic<int> mrows{0};
+            core::RenderOptions mo; mo.rows_done = &mrows;
+            core::render(m, 160, 100, tmp, mo);
+            check("progress: a render counts its rows (the sky and the plane)", full == 100 && rows.load() == 25 && mrows.load() == 100);
+        }
         core::View pal = v; pal.space.colours = SpaceColours::Palette;
         check("space: Palette colours paint with the palette", core::space_sample(pal, 0.2, 0.1, px) != core::space_sample(v, 0.2, 0.1, px));
         // The verbs.

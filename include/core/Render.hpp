@@ -30,6 +30,10 @@ struct RenderOptions {
     int                      step    = 1;        // 1 = full; >1 = coarse preview
     const std::atomic<bool>* cancel  = nullptr;  // polled once per row
     const Image*             photo   = nullptr;  // s005: the trap's photo (v.trap.photo), if loaded
+    // s019: if given, one count per sample row finished (of ceil(h / step)),
+    // so a window can show how far a slow picture has got. Point-by-point
+    // families and the sky report; the others leave it alone.
+    std::atomic<int>*        rows_done = nullptr;
 };
 
 // The colour of one point -- the one place a family's result becomes a

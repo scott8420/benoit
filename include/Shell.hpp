@@ -8,6 +8,9 @@
 #include "DecodePanel.hpp"
 #include "LandPanel.hpp"
 #include "SpacePanel.hpp"
+
+#include <gtkmm/progressbar.h>
+#include <gtkmm/spinner.h>
 #include "BlendPanel.hpp"
 #include "FlightPanel.hpp"
 #include "PhotoPanel.hpp"
@@ -191,6 +194,14 @@ private:
     Glib::RefPtr<Gio::SimpleAction> m_act_gpu;
     widgets::Label      m_status;
     JuliaPreview        m_preview;            // s004: bottom-right, while hovering the Mandelbrot
+    // s019 (Scott: "a progress bar or spinny"): top-right while a slow
+    // picture renders -- a spinner, how far it has got, a thin bar.
+    widgets::Box        m_busy_box;
+    Gtk::Spinner        m_busy_spin;
+    widgets::Label      m_busy_text;
+    Gtk::ProgressBar    m_busy_bar;
+    sigc::connection    m_busy_tick;
+    bool on_busy_tick();
     bool                m_use_preview = true; // the menu's "Julia preview" (a preference, not a step)
     Glib::RefPtr<Gio::SimpleAction> m_act_preview;
     Glib::RefPtr<Gio::SimpleAction> m_act_edit_maps;   // s006: the collage editor (a mode, not a step)

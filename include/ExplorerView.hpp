@@ -24,6 +24,7 @@
 #include <glibmm/dispatcher.h>
 
 #include <atomic>
+#include <cstdint>
 #include <condition_variable>
 #include <functional>
 #include <memory>
@@ -58,6 +59,11 @@ public:
     // leaves), and how long the last full render took.
     void set_on_hover(std::function<void(std::optional<core::Pt>)> f) { m_on_hover = std::move(f); }
     void set_on_rendered(std::function<void(double ms, int w, int h)> f) { m_on_rendered = std::move(f); }
+    // s019 (Scott: "a progress bar or spinny"): is the CPU still at work on
+    // the picture, how long it has been at it, and how far the pass it is on
+    // has got (0 .. 1; -1 when the family does not say). Any thread may ask.
+    struct Progress { bool busy = false; double seconds = 0; double frac = -1; bool sharpening = false; };
+    Progress progress() const;
     // s005: the trap's photo by path (the Shell's Photos cache). Asked on the
     // UI thread at each request; the job keeps the image alive while it runs.
     using PhotoSource = std::function<std::shared_ptr<const core::Image>(const std::string&)>;
@@ -200,6 +206,10 @@ private:
     std::optional<Job>      m_job;       // the latest request, not yet taken
     std::optional<Done>     m_done;      // the latest result, not yet shown
     std::atomic<bool>       m_cancel{false};
+    std::atomic<bool>       m_busy{false};      // s019: progress
+    std::atomic<bool>       m_reports{false};   // the family counts its rows
+    std::atomic<int>        m_rows{0}, m_rows_total{0}, m_pass_step{0};
+    std::atomic<std::int64_t> m_busy_since{0};  // steady_clock ticks
     unsigned                m_gen = 0;   // UI thread only
     Glib::Dispatcher        m_dispatch;
     std::jthread            m_thread;    // LAST: joins before the rest goes
