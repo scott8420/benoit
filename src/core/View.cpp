@@ -438,7 +438,7 @@ bool planet_here(DocJournal& j, Document& d, std::size_t i) {
     Planet& P = v.space.planets[i];
     P.x = v.cx; P.y = v.cy;
     P.r = std::clamp(0.3 * v.span, kMinPlanet, kMaxPlanet);
-    return write(j, d, "Planet here", v);
+    return write(j, d, "Center planet", v);
 }
 void planet_drag_begin(DocJournal& j) { j.begin("Move planet", kIds); }
 bool planet_move(DocJournal& j, Document& d, std::size_t i, double x, double y) {

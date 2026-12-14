@@ -238,8 +238,8 @@ SpacePanel::SpacePanel(core::Document& doc, core::DocJournal& journal)
     auto gap = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 0);
     gap->set_hexpand(true);
     m_planet_row.append(*gap);
-    m_here.set_label("Put it here");
-    m_here.set_tooltip_text("Bring this planet to the middle of the view, a third of its height across");
+    m_here.set_label("Center planet");
+    m_here.set_tooltip_text("Move this planet to the middle of the view and size it to a third of the view");
     m_here.signal_clicked().connect([this] {
         core::doc::planet_here(m_journal, m_doc, static_cast<std::size_t>(std::max(0, m_sel)));
     });

@@ -8,7 +8,7 @@
 //   * The light: the young stars' brightness, the exposure (glow).
 //   * s019/s020: planets in front (rocky, ocean, ice, gas giant), up to
 //     eight: pick one, Add, Remove; its kind, size, atmosphere, rings, a
-//     moon, Put it here; one sun for all. Drag a planet on the canvas to
+//     moon, Center planet; one sun for all. Drag a planet on the canvas to
 //     move it (ExplorerView); grabbing one selects it here.
 //   * Colours: a scheme (Natural, Hubble, Ember, Ice, Rose, Emerald, Mono,
 //     the palette, or Custom with a colour per gas); star spikes on / off.
