@@ -1,5 +1,6 @@
 #include "core/Render.hpp"
 #include "core/Pifs.hpp"
+#include "core/Space.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -8,6 +9,7 @@
 namespace benoit::core {
 
 Rgb colour_at(const View& v, const Palette& pal, double x, double y, int iters, const Image* photo) {
+    if (v.family == Family::Space) return space_sample(v, x, y, v.span / 600.0);   // s017: a point of the sky (the flight's interest)
     if (v.family == Family::Ifs || v.family == Family::Decode || v.family == Family::Landscape) return pal.inside;   // no per-point colour: see render()
     if (v.trap.on && photo && !photo->empty() && v.family != Family::Newton) {
         const TrapHit t = escape_trapped(v.family, x, y, v.jr, v.ji, iters, v.trap,
@@ -109,6 +111,13 @@ bool render(const View& v, int w, int h, Image& out, const RenderOptions& opt) {
         LandRenderOptions lo;
         lo.threads = opt.threads; lo.step = opt.step; lo.cancel = opt.cancel; lo.photo = opt.photo;
         return render_land(v, w, h, 0, 0, w, h, out, lo);
+    }
+
+    // s017: a sky -- nebulas and stars (core/Space).
+    if (v.family == Family::Space) {
+        SpaceRenderOptions so;
+        so.threads = opt.threads; so.step = opt.step; so.cancel = opt.cancel;
+        return render_space(v, w, h, 0, 0, w, h, out, so);
     }
 
     const Palette& pal = v.palette;

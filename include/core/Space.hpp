@@ -1,0 +1,96 @@
+#pragma once
+// core::Space -- fictional space scenes. GTK-free; the selftest checks them.
+//
+// Scott: "i would love to see things like the orion nebula". Not a set in the
+// plane and not a camera in a world, but a SKY: a picture that goes on in
+// every direction, made of the same fractal noise as the landscapes (fBm and
+// Musgrave's ridged multifractal), bent by DOMAIN WARPING (the noise looks up
+// noise -- Inigo Quilez's trick, the way gas is stirred), and lit the way an
+// emission nebula is lit.
+//
+// ── an emission nebula, the way the sky makes one ──────────────────────────
+// A few young, very hot stars (the Orion Nebula's Trapezium) sit inside a
+// cloud of hydrogen. Their ultraviolet light strips the gas, and the gas
+// glows in the colours of its elements: hydrogen-alpha red over the whole
+// cloud, doubly ionised oxygen teal-green close to the stars where the light
+// is fiercest, sulphur deep red at the cloud's fringes. Cold dust in front
+// shows as dark lanes and knots that dim and redden what lies behind, and is
+// lit brown-orange at its edges. Field stars are scattered through it all.
+//
+//   gas      how much gas there is, and how far the cloud spreads
+//   dust     how thick the dark lanes are
+//   stars    how many field stars
+//   swirl    how strongly the gas is stirred (the domain warp)
+//   glow     the exposure: faint and moody .. blown-out bright
+//   core     how bright the young stars are, so how far their light reaches
+//
+// Colours: Natural (the eye's colours, hydrogen red and oxygen teal), Hubble
+// (the "Pillars of Creation" mapping: sulphur red, hydrogen gold-green,
+// oxygen blue), or Palette (the view's palette, by how brightly the gas glows).
+//
+// ── the camera ─────────────────────────────────────────────────────────────
+// The plane's: (cx, cy) the centre, span the height of the window -- so pan,
+// zoom, box zoom, tiled export and flights all work as for the Mandelbrot.
+// The noise gains octaves as you zoom (always finer than a pixel), and
+// fainter stars come out, so there is detail all the way down.
+#include "core/Image.hpp"
+#include "core/Palette.hpp"
+
+#include <atomic>
+#include <cstdint>
+#include <string_view>
+
+namespace benoit::core {
+
+struct View;
+
+enum class SpaceKind { Nebula };
+std::string_view space_kind_name(SpaceKind k);
+bool space_kind_from_name(std::string_view s, SpaceKind& out);
+
+enum class SpaceColours { Natural, Hubble, Palette };
+std::string_view space_colours_name(SpaceColours c);
+bool space_colours_from_name(std::string_view s, SpaceColours& out);
+
+struct Space {
+    SpaceKind    kind    = SpaceKind::Nebula;
+    std::uint32_t seed   = 1;
+    double gas   = 0.6;   // 0 .. 1
+    double dust  = 0.5;   // 0 .. 1
+    double stars = 0.5;   // 0 .. 1
+    double swirl = 0.5;   // 0 .. 1
+    double glow  = 0.5;   // 0 .. 1
+    double core  = 0.5;   // 0 .. 1
+    SpaceColours colours = SpaceColours::Natural;
+    bool   spikes = true;  // diffraction spikes on the bright stars (a telescope's)
+    bool operator==(const Space&) const = default;
+};
+
+struct SpaceRenderOptions {
+    int threads = 0;
+    int step = 1;                               // >1: a coarse preview
+    const std::atomic<bool>* cancel = nullptr;
+    int supersample = 1;                        // export: samples per output pixel (stars stay a pixel wide)
+};
+
+// Render the W x H frame of `v` (family Space), but only its rectangle
+// (x0, y0, tw, th), into `out` (tw x th) -- so a tiled export has no seams.
+// False if cancelled.
+bool render_space(const View& v, int W, int H, int x0, int y0, int tw, int th, Image& out,
+                  const SpaceRenderOptions& opt = {});
+
+// The linear light at plane point (x, y), where a pixel is `px` plane units
+// across -- one sample, for the tests and the flight's interest score.
+// Components are linear radiance before the exposure (0 .. ~any).
+struct Light { double r = 0, g = 0, b = 0; };
+Light space_light(const View& v, double x, double y, double px);
+// The same, through the exposure and the colours: what the pixel shows.
+Rgb space_sample(const View& v, double x, double y, double px);
+
+// Where the young stars that light the nebula sit (plane coordinates), and
+// how bright each is (relative). The first is the brightest.
+struct CoreStar { double x = 0, y = 0, flux = 1; };
+inline constexpr int kCoreStars = 4;
+void core_stars(const Space& s, CoreStar out[kCoreStars]);
+
+}  // namespace benoit::core

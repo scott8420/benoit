@@ -141,6 +141,27 @@ const char* kDecode =
     "<i>Fine</i> blocks keep the likeness; <i>Coarse</i> blocks leave more to the "
     "rules and invent more.\n\n";
 
+const char* kSpace =
+    "<b>Space: an emission nebula</b>\n"
+    "<span font_family='serif' size='large'>p′ = p + w · fBm(p + w · fBm(p))</span>\n\n"
+    "A nebula like Orion's is a cloud of hydrogen lit from inside by a few hot young "
+    "stars. Their ultraviolet light strips the atoms, and as the electrons fall back "
+    "each element glows in its own colour: hydrogen-alpha red over the whole cloud, "
+    "oxygen teal-green close to the stars where the light is fiercest, sulphur deep "
+    "red at the fringes. Cold dust in front blocks the glow and reddens it, making "
+    "the dark lanes; where starlight catches a dust edge it shines brown-orange.\n\n"
+    "<b>The gas</b> is the landscape's fractal noise (fBm, and the ridged multifractal "
+    "for the filaments) with one more trick, <i>domain warping</i>: the point is moved "
+    "by noise before the noise is read, twice over, the way a fluid stirs smoke into "
+    "streamers. <i>Swirl</i> is how far it moves. Turbulent gas really is fractal: "
+    "its clouds have a dimension of about 2.3–2.4 at every scale astronomers can see.\n\n"
+    "<b>Zooming in</b> adds octaves finer than a pixel, so the gas never goes blurry, "
+    "and fainter stars come out of the dark. Star counts follow a power law: every "
+    "step fainter there are about four times as many.\n\n"
+    "<b>Colours.</b> <i>Natural</i> is roughly what the eye would see. <i>Hubble</i> is "
+    "the mapping made famous by the Pillars of Creation: sulphur shown red, hydrogen "
+    "green-gold, oxygen blue, so the chemistry can be read off the picture.\n\n";
+
 const char* kLand =
     "<b>Landscape: fractal terrain</b>\n"
     "<span font_family='serif' size='large'>h(x) = Σ gᵏ · noise(2ᵏ x)</span>\n\n"
@@ -259,9 +280,10 @@ std::string maths_markup(core::Family f) {
     case core::Family::Ifs:         s = kIfs;         break;
     case core::Family::Decode:      s = kDecode;      break;
     case core::Family::Landscape:   s = kLand;        break;
+    case core::Family::Space:       s = kSpace;       break;
     }
     if (f != core::Family::Ifs && f != core::Family::Newton && f != core::Family::Decode &&
-        f != core::Family::Landscape) s += kTrap;
+        f != core::Family::Landscape && f != core::Family::Space) s += kTrap;
     s += kChaos;
     s += kNature;
     return s;

@@ -205,7 +205,7 @@ void ExplorerView::request() {
         // s016: flying over the land, the CPU cannot keep up with every tick;
         // each frame is drawn coarse and finished, and the next one starts
         // from wherever the flight has got to by then.
-        const bool live = m_shown.has_value() && v.family == core::Family::Landscape;
+        const bool live = m_shown.has_value() && (v.family == core::Family::Landscape || v.family == core::Family::Space);   // s017: the sky too
         m_job = Job{v, w, h, ++m_gen, nullptr, live};
         if ((v.trap.on || v.family == core::Family::Ifs || v.family == core::Family::Decode ||
              v.family == core::Family::Landscape) && m_photo_source) m_job->photo = m_photo_source(v.trap.photo);

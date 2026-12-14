@@ -113,6 +113,16 @@ bool export_tiles(const View& v, const ExportOptions& opt,
                 if (opt.progress) opt.progress(static_cast<double>(done) / total);
                 continue;
             }
+            if (v.family == Family::Space) {
+                // s017: one frame, tiled (the zoom detail is the frame's, not the tile's).
+                SpaceRenderOptions so;
+                so.threads = opt.threads; so.cancel = opt.cancel; so.supersample = ss;
+                if (!render_space(v, opt.w * ss, opt.h * ss, x0 * ss, y0 * ss, tw * ss, th * ss, piece, so)) return false;
+                sink(x0, y0, downsampled(piece, ss));
+                ++done;
+                if (opt.progress) opt.progress(static_cast<double>(done) / total);
+                continue;
+            }
             const View tv = tile_view(v, opt.w * ss, opt.h * ss, x0 * ss, y0 * ss, tw * ss, th * ss);
             if (!render(tv, tw * ss, th * ss, piece, ro)) return false;
             finish(tv, piece);

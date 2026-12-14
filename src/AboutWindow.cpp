@@ -84,7 +84,7 @@ AboutWindow::AboutWindow(Gtk::Window& parent) {
         page->append(*text_label("Version " BENOIT_VERSION, true));
         page->append(*text_label(
             "A fractal workshop. Explore the Mandelbrot and Julia sets live, turn a photo "
-            "into a fractal, and grow fractal landscapes to fly through."));
+            "into a fractal, grow fractal landscapes to fly through, and paint nebulas among the stars."));
         page->append(*text_label("<i>Named for Benoit Mandelbrot (1924 to 2010).</i>", true));
         auto* link = Gtk::make_managed<Gtk::LinkButton>("https://scott8420.github.io/apps/benoit/",
                                                         "scott8420.github.io/apps/benoit");

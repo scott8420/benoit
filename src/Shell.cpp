@@ -18,6 +18,7 @@ Shell::Shell()
       m_ifs_button("shell.header.ifs"),
       m_decode_button("shell.header.decode"),
       m_land_button("shell.header.land"),
+      m_space_button("shell.header.space"),
       m_blend_button("shell.header.blend"),
       m_flight_button("shell.header.flight"),
       m_iterations("shell.header.iterations"),

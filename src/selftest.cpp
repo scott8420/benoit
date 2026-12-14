@@ -1677,6 +1677,122 @@ int main() {
     }
 
     {
+        std::cout << "\n-- s017: space --\n";
+        using core::SpaceColours;
+        core::View v = core::home_of(core::View{}, core::Family::Space);
+        check("space: listed among the families, by name",
+              std::find(core::families().begin(), core::families().end(), core::Family::Space) != core::families().end() &&
+              core::family_name(core::Family::Space) == "Space");
+        check("space: home is the whole scene, centred", v.cx == 0 && v.cy == 0 && v.span == 3.0);
+        check("space: drawn by the CPU", !core::fp32_can_draw(v, 600));
+        check("space: not an escape-time family", core::escape(core::Family::Space, 0.1, 0.1, 0, 0, 100) == core::kInside);
+        const double px = v.span / 300;
+        const auto lum = [](const core::Light& l) { return 0.2126 * l.r + 0.7152 * l.g + 0.0722 * l.b; };
+        const auto mean = [&](const core::View& w, double x0, double y0, double size, double p) {   // 15 x 15 samples
+            double sum = 0;
+            for (int j = 0; j < 15; ++j)
+                for (int i = 0; i < 15; ++i)
+                    sum += lum(core::space_light(w, x0 + size * (i / 14.0 - 0.5), y0 + size * (j / 14.0 - 0.5), p));
+            return sum / 225;
+        };
+        core::CoreStar cs[core::kCoreStars];
+        core::core_stars(v.space, cs);
+        check("space: the young stars sit in the cloud's heart", std::hypot(cs[0].x, cs[0].y) < 0.4);
+        check("space: the young stars are the brightest thing in the sky",
+              lum(core::space_light(v, cs[0].x, cs[0].y, px)) > 20 * mean(v, 0, 0, 2.5, px));
+        check("space: the heart glows brighter than the far edge",
+              mean(v, cs[0].x, cs[0].y, 0.4, px) > 3 * mean(v, 2.3, 1.4, 0.4, px));
+        check("space: the same seed paints the same sky",
+              core::space_sample(v, 0.3, -0.2, px) == core::space_sample(v, 0.3, -0.2, px));
+        core::View other = v; other.space.seed = 2;
+        int differ = 0;
+        for (int k = 0; k < 20; ++k)
+            differ += !(core::space_sample(v, -1 + 0.1 * k, 0.2, px) == core::space_sample(other, -1 + 0.1 * k, 0.2, px));
+        check("space: another seed paints another", differ > 15);
+        // Hydrogen-alpha: away from the young stars, the natural gas is red.
+        // (The gas alone: no field stars, no spikes across the ring.)
+        core::View gas = v; gas.space.stars = 0; gas.space.spikes = false;
+        double rr = 0, gg = 0, bb = 0;
+        for (int k = 0; k < 40; ++k) {
+            const double a = k * 0.157;
+            const core::Light l = core::space_light(gas, cs[0].x + 1.2 * std::cos(a), cs[0].y + 1.2 * std::sin(a), px);
+            rr += l.r; gg += l.g; bb += l.b;
+        }
+        check("space: natural colours: the gas glows hydrogen red", rr > 1.5 * gg && rr > 1.2 * bb);
+        core::View hub = gas; hub.space.colours = SpaceColours::Hubble;
+        double hr = 0, hg = 0;
+        for (int k = 0; k < 40; ++k) {
+            const double a = k * 0.157;
+            const core::Light l = core::space_light(hub, cs[0].x + 1.2 * std::cos(a), cs[0].y + 1.2 * std::sin(a), px);
+            hr += l.r; hg += l.g;
+        }
+        std::cout << "  (green / red: natural " << gg / rr << ", Hubble " << hg / hr << ")\n";
+        check("space: Hubble colours: hydrogen turns gold (green rises)", hg / hr > 1.5 * gg / rr);
+        core::View clear = v, dusty = v;
+        clear.space.dust = 0; dusty.space.dust = 1;
+        check("space: dust darkens the glow", mean(dusty, 0, 0, 2.0, px) < 0.85 * mean(clear, 0, 0, 2.0, px));
+        core::View few = v, many = v;
+        few.space.stars = 0; many.space.stars = 1;
+        core::Image if_, im;
+        core::render_space(few, 200, 120, 0, 0, 200, 120, if_);
+        core::render_space(many, 200, 120, 0, 0, 200, 120, im);
+        const auto bright = [](const core::Image& img) {
+            int n = 0;
+            for (auto p : img.px) n += ((p >> 16) & 255) > 200 && ((p >> 8) & 255) > 200 && (p & 255) > 200;
+            return n;
+        };
+        check("space: more stars, more bright points", bright(im) > bright(if_) + 20);
+        core::View dim = v, bold = v;
+        dim.space.glow = 0; bold.space.glow = 1;
+        const core::Rgb dc = core::space_sample(dim, 0.5, 0.3, px), bc = core::space_sample(bold, 0.5, 0.3, px);
+        check("space: glow is the exposure", bc.r + bc.g + bc.b > dc.r + dc.g + dc.b + 30);
+        // Zoomed in x100 the gas still has structure (not a flat wash).
+        const double zpx = 0.03 / 300;
+        core::View deep = v; deep.cx = 0.6; deep.cy = 0.4; deep.span = 0.03;
+        double s1 = 0, s2 = 0;
+        for (int j = 0; j < 20; ++j)
+            for (int i = 0; i < 20; ++i) {
+                const double l = std::log(1e-4 + lum(core::space_light(deep, 0.6 + 0.0015 * (i - 10), 0.4 + 0.0015 * (j - 10), zpx)));
+                s1 += l; s2 += l * l;
+            }
+        const double sd = std::sqrt(std::max(0.0, s2 / 400 - (s1 / 400) * (s1 / 400)));
+        std::cout << "  (x100: the gas's log-brightness varies by " << sd << ")\n";
+        check("space: zoomed in x100, the gas still has structure", sd > 0.12);
+        // A tile of the frame is the frame's own pixels (no seams in an export).
+        core::Image whole, tile;
+        core::render_space(v, 160, 100, 0, 0, 160, 100, whole);
+        core::render_space(v, 160, 100, 50, 30, 40, 30, tile);
+        bool same = true;
+        for (int y = 0; y < 30; ++y)
+            for (int x = 0; x < 40; ++x)
+                same = same && tile.px[static_cast<std::size_t>(y) * 40 + x] == whole.px[static_cast<std::size_t>(y + 30) * 160 + x + 50];
+        check("space: a tile is the frame's own pixels", same);
+        core::Image plain;
+        core::render(v, 160, 100, plain);
+        check("space: render() draws it", plain.px == whole.px);
+        core::View pal = v; pal.space.colours = SpaceColours::Palette;
+        check("space: Palette colours paint with the palette", core::space_sample(pal, 0.2, 0.1, px) != core::space_sample(v, 0.2, 0.1, px));
+        // The verbs.
+        core::Document d;
+        core::DocJournal j(d);
+        d.set_door([&] { return j.open(); });
+        { core::Document::Loading ld(d); d.put(core::Document::kView, v); }
+        check("space verb: a new scene", core::doc::space_seed(j, d, 42) && d.view().space.seed == 42);
+        check("space verb: dust, clamped", core::doc::space_set(j, d, "dust", 1.7) && d.view().space.dust == 1.0);
+        check("space verb: an unknown control is refused", !core::doc::space_set(j, d, "warp", 0.3));
+        check("space verb: Hubble colours", core::doc::space_colours(j, d, SpaceColours::Hubble) &&
+                                            d.view().space.colours == SpaceColours::Hubble);
+        check("space verb: spikes off", core::doc::space_spikes(j, d, false) && !d.view().space.spikes);
+        // Saved and loaded.
+        core::View sv = d.view();
+        sv.space.gas = 0.31; sv.space.swirl = 0.77; sv.space.glow = 0.2; sv.space.core = 0.9; sv.space.stars = 0.05;
+        const auto back = core::decode_view(core::encode_view(sv));
+        check("bundle: the space scene round-trips", back && back->space == sv.space && back->family == core::Family::Space);
+        const auto old = core::decode_view(core::encode_view(core::View{}));
+        check("bundle: a view saved without a scene opens on the default one", old && old->space == core::Space{});
+    }
+
+    {
         std::cout << "\n-- s005: the .benoit bundle --\n";
         namespace fs = std::filesystem;
         using core::View;

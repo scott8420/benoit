@@ -94,6 +94,11 @@ void Shell::build_header() {  // zone: family / palette / iterations / home / un
     m_land_button.set_popover(m_land_panel);
     m_land_button.set_visible(false);
     header->pack_start(m_land_button);
+    m_space_button.set_icon_name("weather-clear-night-symbolic");
+    m_space_button.set_tooltip_text("Space -- the gas, the dust, the stars and their light");
+    m_space_button.set_popover(m_space_panel);
+    m_space_button.set_visible(false);
+    header->pack_start(m_space_button);
     m_blend_button.set_icon_name("document-edit-symbolic");
     m_blend_button.set_tooltip_text("Blend -- the photo over the fractal, and where it gives way  (B paints)");
     m_blend_button.set_popover(m_blend_panel);

@@ -32,6 +32,7 @@ View home_of(const View& v, Family f) {
     case Family::Decode:      h.cx = 0.0;   h.cy = 0.0;  h.span = 1.1 * std::max(v.ifs.frame_h, 0.7); break;
     case Family::Landscape:   // the camera at the map's origin, looking north, a little above the ground
         h.cx = 0.0; h.cy = 0.0; h.span = 0.25; h.land.heading = 0; h.land.pitch = -4; break;
+    case Family::Space:       h.cx = 0.0;   h.cy = 0.0;  h.span = 3.0; break;   // s017: the whole scene
     }
     return h;
 }
@@ -112,7 +113,8 @@ View boxed(View v, double x0, double y0, double x1, double y1, int w, int h, boo
 
 bool fp32_can_draw(const View& v, int h_px) {
     if (h_px <= 0) return false;
-    if (v.family == Family::Ifs || v.family == Family::Decode || v.family == Family::Landscape) return false;   // s006/7/13: the CPU's
+    if (v.family == Family::Ifs || v.family == Family::Decode || v.family == Family::Landscape ||
+        v.family == Family::Space) return false;   // s006/7/13/17: the CPU's
     const double pixel = v.span / h_px;
     const double at = std::max({1.0, std::fabs(v.cx), std::fabs(v.cy), std::fabs(v.jr), std::fabs(v.ji)});
     if (pixel < 4e-7 * at) return false;
@@ -343,6 +345,37 @@ bool land_photo_colours(DocJournal& j, Document& d, bool on) {
     View v = d.view();
     v.land.photo_colours = on;
     return write(j, d, on ? "Colours from the photo" : "Natural colours", v);
+}
+
+bool space_seed(DocJournal& j, Document& d, std::uint32_t seed) {
+    View v = d.view();
+    v.space.seed = seed;
+    return write(j, d, "New scene", v);
+}
+bool space_set(DocJournal& j, Document& d, const std::string& name, double x) {
+    View v = d.view();
+    Space& S = v.space;
+    if (!std::isfinite(x)) return false;
+    x = std::clamp(x, 0.0, 1.0);
+    std::string label;
+    if (name == "gas")        { S.gas = x;   label = "Gas"; }
+    else if (name == "dust")  { S.dust = x;  label = "Dust"; }
+    else if (name == "stars") { S.stars = x; label = "Stars"; }
+    else if (name == "swirl") { S.swirl = x; label = "Swirl"; }
+    else if (name == "glow")  { S.glow = x;  label = "Glow"; }
+    else if (name == "core")  { S.core = x;  label = "Young stars"; }
+    else return false;
+    return write(j, d, label, v, "space" + name);
+}
+bool space_colours(DocJournal& j, Document& d, SpaceColours c) {
+    View v = d.view();
+    v.space.colours = c;
+    return write(j, d, std::string(space_colours_name(c)) + " colours", v);
+}
+bool space_spikes(DocJournal& j, Document& d, bool on) {
+    View v = d.view();
+    v.space.spikes = on;
+    return write(j, d, on ? "Star spikes" : "No star spikes", v);
 }
 
 int figure_add(DocJournal& j, Document& d, const Figure& f) {
@@ -614,6 +647,10 @@ const std::vector<Verb>& verbs() {
         {"figure_flip",    [](DocJournal& j, Document& d) { figure_add(j, d, Figure{}); figure_flip(j, d, 0); }},
         {"figure_remove",  [](DocJournal& j, Document& d) { figure_add(j, d, Figure{}); figure_add(j, d, Figure{}); figure_remove(j, d, 0); }},
         {"figures_clear",  [](DocJournal& j, Document& d) { figure_add(j, d, Figure{}); figures_clear(j, d); }},
+        {"space_seed",     [](DocJournal& j, Document& d) { set_family(j, d, Family::Space); space_seed(j, d, 9); }},
+        {"space_set",      [](DocJournal& j, Document& d) { space_set(j, d, "dust", 0.8); space_set(j, d, "dust", 0.9); }},
+        {"space_colours",  [](DocJournal& j, Document& d) { space_colours(j, d, SpaceColours::Hubble); }},
+        {"space_spikes",   [](DocJournal& j, Document& d) { space_spikes(j, d, false); }},
         {"home",           [](DocJournal& j, Document& d) { zoom_at(j, d, 0, 0, W, H, 4.0); home(j, d); }},
     };
     return table;

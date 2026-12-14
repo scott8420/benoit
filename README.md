@@ -35,6 +35,12 @@ colours the world. Rain wears gullies, gathers into rivers and lakes and
 falls over cliffs; clouds drift and shade the land. Shift + click to stand
 a traveller, a walker or the photo's own person in the scene.
 
+**Space.** Fictional nebulas in the manner of the Orion Nebula: hydrogen
+glowing red, oxygen teal near the hot young stars that light it, dark dust
+lanes in front, and a field of stars. The gas is fractal noise stirred by
+domain warping, so it keeps its detail as you zoom in. Sliders for the gas,
+swirl, dust, stars and light; Natural or Hubble colours, or your palette.
+
 **Fly and export.**
 
 - Space flies the camera on a random tour, or along keyframes you set with K

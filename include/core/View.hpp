@@ -29,6 +29,7 @@
 #include "core/Ifs.hpp"
 #include "core/Land.hpp"
 #include "core/Palette.hpp"
+#include "core/Space.hpp"
 #include "core/Trap.hpp"
 #include "core/Undo.hpp"
 
@@ -72,6 +73,7 @@ struct View {
     Blend       blend;                           // s008: the photo over the fractal, and its mask
     Track       track;                           // s010: the flight's keyframes
     Land        land;                            // s013: the landscape (centre = where the camera stands, span = its height)
+    Space       space;                           // s017: the space scene (core/Space)
     bool operator==(const View&) const = default;
 
     double magnification() const { return 3.0 / span; }
@@ -228,6 +230,13 @@ bool land_seed(DocJournal& j, Document& d, std::uint32_t seed);
 // name: rough, relief, water, snow, sun_az, sun_el, heading, pitch, haze, follow
 bool land_set(DocJournal& j, Document& d, const std::string& name, double value);
 bool land_photo_colours(DocJournal& j, Document& d, bool on);
+// s017 -- space. Each control is a step; slider drags merge per control
+// ("space<name>"). space_seed draws a new scene (one step).
+bool space_seed(DocJournal& j, Document& d, std::uint32_t seed);
+// name: gas, dust, stars, swirl, glow, core (each 0 .. 1)
+bool space_set(DocJournal& j, Document& d, const std::string& name, double value);
+bool space_colours(DocJournal& j, Document& d, SpaceColours c);
+bool space_spikes(DocJournal& j, Document& d, bool on);
 // s014 -- figures. add returns the new index (-1 at kMaxFigures); a drag of
 // a figure is ONE step (begin, figure_set any number of times, end; cancel
 // puts it back); size merges per figure ("figsize<i>").

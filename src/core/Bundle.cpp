@@ -115,6 +115,14 @@ std::string encode_view(const View& v) {
     for (const auto& f : v.land.figures)
         ld["figures"].push_back({std::string(figure_kind_name(f.kind)), f.x, f.y, f.size, f.flip});
     j["land"] = ld;
+    nlohmann::ordered_json sp;   // s017
+    sp["kind"] = std::string(space_kind_name(v.space.kind));
+    sp["seed"] = v.space.seed;
+    sp["gas"] = v.space.gas;     sp["dust"] = v.space.dust;   sp["stars"] = v.space.stars;
+    sp["swirl"] = v.space.swirl; sp["glow"] = v.space.glow;   sp["core"] = v.space.core;
+    sp["colours"] = std::string(space_colours_name(v.space.colours));
+    sp["spikes"] = v.space.spikes;
+    j["space"] = sp;
     return j.dump(2) + "\n";
 }
 
@@ -201,6 +209,24 @@ std::optional<View> decode_view(const std::string& text, std::string* error) {
         take(dc, "iterations", it);
         if (std::find(std::begin(kDecodeBlocks), std::end(kDecodeBlocks), b) != std::end(kDecodeBlocks)) v.decode.block = b;
         v.decode.iterations = std::clamp(it, kMinDecodeIter, kMaxDecodeIter);
+    }
+    if (j.contains("space") && j["space"].is_object()) {   // s017
+        const auto& sp = j["space"];
+        Space& S = v.space;
+        std::string k, c;
+        take(sp, "kind", k);
+        space_kind_from_name(k, S.kind);
+        take(sp, "colours", c);
+        space_colours_from_name(c, S.colours);
+        double seed = S.seed;
+        take(sp, "seed", seed);
+        S.seed = static_cast<std::uint32_t>(std::clamp(seed, 0.0, 4294967295.0));
+        for (auto [name, field] : {std::pair<const char*, double*>{"gas", &S.gas}, {"dust", &S.dust}, {"stars", &S.stars},
+                                   {"swirl", &S.swirl}, {"glow", &S.glow}, {"core", &S.core}}) {
+            take(sp, name, *field);
+            *field = std::clamp(*field, 0.0, 1.0);
+        }
+        take(sp, "spikes", S.spikes);
     }
     if (j.contains("land") && j["land"].is_object()) {   // s013
         const auto& ld = j["land"];

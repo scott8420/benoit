@@ -34,7 +34,8 @@ namespace benoit::core {
 enum class Family { Mandelbrot, Julia, BurningShip, Tricorn, Multibrot3, Newton,
                     Ifs,     // s006: not escape-time -- the chaos game (core/Ifs), CPU only
                     Decode,     // s007: the photo's partitioned IFS, decoded (core/Pifs), CPU only
-                    Landscape };   // s013: fractal terrain seen from a camera (core/Land), CPU only
+                    Landscape,   // s013: fractal terrain seen from a camera (core/Land), CPU only
+                    Space };     // s017: nebulas, galaxies and stars (core/Space), CPU only
 
 inline constexpr double kInside = -1.0;   // escape() result for "never escaped"
 
