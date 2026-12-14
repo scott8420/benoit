@@ -10,6 +10,7 @@
 #include <gdk/gdkkeysyms.h>
 
 #include <chrono>
+#include <thread>
 #include <cmath>
 
 namespace benoit {
@@ -226,12 +227,19 @@ void ExplorerView::worker_loop(std::stop_token st) {
             m_job.reset();
             m_cancel = false;
         }
-        for (int step : {kPreviewStep, 1}) {
-            if (job.live && step == 1) break;   // the flight moves on before it could finish
+        // s017: the sky is the heaviest CPU picture, so it gets a middle pass
+        // too -- something sharp-ish within a moment, the full one after.
+        const bool sky = job.view.family == core::Family::Space;
+        for (int step : {kPreviewStep, sky ? 2 : 0, 1}) {
+            if (step == 0) continue;
+            if (job.live && step < kPreviewStep) break;   // the flight moves on before it could finish
             const auto t0 = clock::now();
             core::Image img;
             core::RenderOptions opt;
             opt.step   = step;
+            // s017: leave a core for the window, so dialogs and the panel
+            // stay quick while a big picture renders.
+            opt.threads = std::max(1, static_cast<int>(std::thread::hardware_concurrency()) - 1);
             opt.cancel = &m_cancel;
             opt.photo  = job.photo.get();
             if (!core::render(job.view, job.w, job.h, img, opt)) break;   // superseded

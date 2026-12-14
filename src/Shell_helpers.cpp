@@ -165,7 +165,7 @@ void Shell::update_status() {  // helper
     }
     if (m_explorer.painting())
         s += std::format("   painting the {}", m_explorer.brush().fractal ? "fractal" : "photo");
-    if (m_hover && !m_flying && v.family != core::Family::Landscape) s += "   " + cx_text(m_hover->x, m_hover->y, digits_for(v.span));
+    if (m_hover && !m_flying && v.family != core::Family::Landscape && v.family != core::Family::Space) s += "   " + cx_text(m_hover->x, m_hover->y, digits_for(v.span));
     if (!m_explorer.cpu_active())  s += "   GPU";
     else if (m_render_ms > 0)      s += std::format("   CPU {:.0f} ms", m_render_ms);
     if (!m_said.empty()) s += "   ·   " + m_said;

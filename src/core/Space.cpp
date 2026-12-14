@@ -74,14 +74,36 @@ std::uint32_t hash3(std::int64_t x, std::int64_t y, std::uint32_t s) {
 }
 double unit(std::uint32_t h) { return (h >> 8) * (1.0 / 16777216.0); }   // [0, 1)
 
-// Gradient noise, about -1 .. 1, quintic fade.
+// Gradient noise, about -1 .. 1, quintic fade. The gradients come from a
+// table of 256 directions (no sin / cos per corner: the hot path).
+struct Grads {
+    double x[256], y[256];
+    Grads() {
+        for (int i = 0; i < 256; ++i) {
+            const double a = (i + 0.5) * 2 * kPi / 256.0;
+            x[i] = std::cos(a);
+            y[i] = std::sin(a);
+        }
+    }
+};
+const Grads kGrad;
+
+inline std::uint32_t hash2(std::int64_t x, std::int64_t y, std::uint32_t s) {
+    std::uint32_t h = static_cast<std::uint32_t>(x) * 0x8DA6B343u ^ static_cast<std::uint32_t>(y) * 0xD8163841u ^
+                      s * 0xCB1AB31Fu;
+    h ^= h >> 15; h *= 0x2C1B3C6Du;
+    h ^= h >> 12; h *= 0x297A2D39u;
+    h ^= h >> 15;
+    return h;
+}
+
 double noise(double x, double y, std::uint32_t seed) {
     const double fx = std::floor(x), fy = std::floor(y);
     const auto ix = static_cast<std::int64_t>(fx), iy = static_cast<std::int64_t>(fy);
     const double dx = x - fx, dy = y - fy;
     const auto grad = [&](std::int64_t i, std::int64_t j, double u, double v) {
-        const double a = unit(hash3(i, j, seed)) * 2 * kPi;
-        return std::cos(a) * u + std::sin(a) * v;
+        const std::uint32_t k = hash2(i, j, seed) >> 24;
+        return kGrad.x[k] * u + kGrad.y[k] * v;
     };
     const double ux = dx * dx * dx * (dx * (dx * 6 - 15) + 10);
     const double uy = dy * dy * dy * (dy * (dy * 6 - 15) + 10);
@@ -265,7 +287,7 @@ Gas gas_at(const Ctx& c, double x, double y) {
     const Space& s = *c.s;
     const Layout& L = c.L;
     const std::uint32_t sd = s.seed * 7919u;
-    const double woct = std::min(c.oct, 7.0);
+    const double woct = std::min(c.oct, 5.0);
     // Two levels of domain warp: the gas stirred, then stirred again.
     const double W = 0.05 + 0.4 * s.swirl;
     const double qx = fbm(x * 0.9 + L.ox[0], y * 0.9 + L.oy[0], woct, sd + 1);
