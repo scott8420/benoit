@@ -218,6 +218,8 @@ Layout layout_of(const Space& s) {
     return L;
 }
 
+std::vector<std::size_t> planet_order(const Space& s);
+
 struct Ctx {
     const View* v;
     const Space* s;
@@ -229,6 +231,7 @@ struct Ctx {
     C3 ha, o3, s2;    // the three emission colours
     double deep = 0, deep_k = 0;   // zoomed in: how strongly, and from which octave, detail is renewed
     double top = 1;
+    std::vector<std::size_t> porder;   // s020: the planets, far to near
     // s018: the galaxy's frame (turn, tilt) and the starfield's band.
     double ca = 1, sa = 0, cosi = 1, pitch_k = 1;
     double bnx = 0, bny = 1, bw = 0.5;   // Palette: where the palette is brightest (dark gas .. bright gas climbs 0 .. top)
@@ -256,6 +259,7 @@ Ctx context(const View& v, double px, double spx = 0) {
         c.bnx = -c.sa; c.bny = c.ca;
         c.bw = 0.3 + 0.45 * v.space.gas;
     }
+    c.porder = planet_order(v.space);
     c.exposure = 0.8 * std::pow(4.0, 2.0 * v.space.glow - 1.0);
     {
         double best = -1;
@@ -657,7 +661,7 @@ Sun sun_of(const Space& s) {
 
 // The surface colour of the planet at unit normal n (the view's frame,
 // z towards the eye), before light. `oct`: octaves for the surface.
-C3 surface(const Space& s, PlanetKind kind, double nx, double ny, double nz, double oct, std::uint32_t sd, double& spec) {
+C3 surface(PlanetKind kind, double nx, double ny, double nz, double oct, std::uint32_t sd, double& spec) {
     spec = 0;
     // The planet's own frame: tilted 20 degrees, so bands and caps lean.
     const double ct = 0.94, st = 0.342;
@@ -731,8 +735,8 @@ C3 atmos_colour(PlanetKind k) {
 
 // One lit sphere (the planet or its moon): its colour, or false if (x, y)
 // is off it. r: radius; the rim of atmosphere is handled by the caller.
-bool sphere(const Ctx& c, PlanetKind kind, double cx, double cy, double r, double x, double y, std::uint32_t sd,
-            C3& out, double& nz_out) {
+bool sphere(const Ctx& c, PlanetKind kind, double cx, double cy, double r, double atmos, double x, double y,
+            std::uint32_t sd, C3& out, double& nz_out) {
     const double dx = (x - cx) / r, dy = (y - cy) / r;
     const double d2 = dx * dx + dy * dy;
     if (d2 >= 1.0) return false;
@@ -741,7 +745,7 @@ bool sphere(const Ctx& c, PlanetKind kind, double cx, double cy, double r, doubl
     const Space& s = *c.s;
     const double oct = std::clamp(std::log2(r / (2.0 * c.px)) - 1.0, 1.0, 18.0);
     double spec = 0;
-    C3 base = surface(s, kind, dx, dy, nz, oct, sd, spec);
+    C3 base = surface(kind, dx, dy, nz, oct, sd, spec);
     // Zoomed in close (the planet many windows across), the scales near the
     // window's size get their contrast back, as the nebula's do.
     const double kz = std::log2(2.0 * r / std::max(c.v->span, 1e-15)) - 1.0;
@@ -771,8 +775,8 @@ bool sphere(const Ctx& c, PlanetKind kind, double cx, double cy, double r, doubl
         out = out * (1 - 0.85 * cl) + C3{0.95, 0.96, 1.0} * (2.2 * lit * cl);
     }
     // Atmosphere seen through the limb: a haze that thickens towards the edge.
-    if (kind != PlanetKind::None && s.atmos > 0) {
-        const double limb = std::pow(1.0 - nz, 2.0) * s.atmos;
+    if (kind != PlanetKind::None && atmos > 0) {
+        const double limb = std::pow(1.0 - nz, 2.0) * atmos;
         out = out * (1 - 0.5 * limb) + atmos_colour(kind) * (1.6 * limb * smoothstep(-0.2, 0.4, ndl));
     }
     return true;
@@ -781,23 +785,23 @@ bool sphere(const Ctx& c, PlanetKind kind, double cx, double cy, double r, doubl
 // The rings: a tilted disc round the planet. Returns their light and how
 // much they cover (0 .. 1) at (x, y); `front`: whether they pass in front of
 // the planet there.
-C3 rings_at(const Ctx& c, double x, double y, double& cover, bool& front) {
+C3 rings_at(const Ctx& c, const Planet& P, double x, double y, double& cover, bool& front) {
     cover = 0;
     front = false;
     const Space& s = *c.s;
-    if (s.rings <= 0) return {};
-    const double r = s.planet_r;
+    if (P.rings <= 0) return {};
+    const double r = P.r;
     const double tilt = 0.28;   // the ring plane seen at about 16 degrees
-    const double u = (x - s.planet_x) / r, v = (y - s.planet_y) / r;
+    const double u = (x - P.x) / r, v = (y - P.y) / r;
     // The ring plane leans with the planet's 20-degree tilt.
     const double ct = 0.94, st = 0.342;
     const double ru = ct * u + st * v, rv = (-st * u + ct * v) / tilt;
     const double rr = std::hypot(ru, rv);
-    const double inner = 1.35, outer = 1.35 + 1.25 * s.rings;
+    const double inner = 1.35, outer = 1.35 + 1.25 * P.rings;
     if (rr < inner || rr > outer) return {};
     front = rv < 0;   // the near half is below the planet's centre on screen
     const double t = (rr - inner) / (outer - inner);
-    const std::uint32_t sd = s.seed * 977u + 7u;
+    const std::uint32_t sd = P.seed * 977u + 7u;
     double dens = 0.55 + 0.45 * (0.5 + 0.5 * noise(rr * 9.0, 0.5, sd)) + 0.25 * noise(rr * 37.0, 1.5, sd + 1);
     dens *= smoothstep(0.0, 0.04, t) * smoothstep(1.0, 0.92, t);
     if (std::fabs(t - 0.62) < 0.025) dens *= 0.1;   // a gap, like Cassini's
@@ -814,46 +818,61 @@ C3 rings_at(const Ctx& c, double x, double y, double& cover, bool& front) {
     return C3{0.86, 0.8, 0.68} * (1.3 * shadow);
 }
 
-// The planet, its moon and rings over the sky's light `sky`.
-C3 planet_over(const Ctx& c, double x, double y, C3 sky) {
-    const Space& s = *c.s;
-    if (s.planet == PlanetKind::None) return sky;
-    const std::uint32_t sd = s.seed * 2654435761u + 19u;
-    const double r = s.planet_r;
+// How far out a planet can touch the picture (rings, air, moon), in its radii.
+double reach(const Planet& P) { return P.moon ? 3.1 : std::max(1.0 + 0.4 * P.atmos, P.rings > 0 ? 1.4 + 1.25 * P.rings : 0.0); }
+
+// One planet, its moon and rings over the light `sky` behind it.
+C3 planet_over(const Ctx& c, const Planet& P, double x, double y, C3 sky) {
+    const double r = P.r;
+    if (std::hypot(x - P.x, y - P.y) > reach(P) * r + 4 * c.px) return sky;
+    const std::uint32_t sd = P.seed * 2654435761u + 19u;
     // The moon, behind the planet's rings and beside it.
-    {
-        const double a = 0.6 + unit(hash2(s.seed, 4, 99u)) * 1.2;
-        const double mx = s.planet_x + 2.7 * r * std::cos(a + 1.9), my = s.planet_y + 2.7 * r * std::sin(a + 1.9);
+    if (P.moon) {
+        const double a = 0.6 + unit(hash2(P.seed, 4, 99u)) * 1.2;
+        const double mx = P.x + 2.7 * r * std::cos(a + 1.9), my = P.y + 2.7 * r * std::sin(a + 1.9);
         C3 mc;
         double nz;
-        if (s.moon && sphere(c, PlanetKind::Rocky, mx, my, 0.27 * r, x, y, sd + 500, mc, nz)) {
+        if (sphere(c, PlanetKind::Rocky, mx, my, 0.27 * r, 0.0, x, y, sd + 500, mc, nz)) {
             const double grey = 0.2126 * mc.r + 0.7152 * mc.g + 0.0722 * mc.b;
             sky = C3{1, 1, 1} * grey * 0.9 + mc * 0.1;
         }
     }
     double cover = 0;
     bool front = false;
-    const C3 ring = rings_at(c, x, y, cover, front);
+    const C3 ring = rings_at(c, P, x, y, cover, front);
     C3 out = sky;
     C3 pc;
     double nz = 0;
-    const bool on = sphere(c, s.planet, s.planet_x, s.planet_y, r, x, y, sd, pc, nz);
+    const bool on = sphere(c, P.kind, P.x, P.y, r, P.atmos, x, y, sd, pc, nz);
     if (on) out = pc;
-    else if (s.atmos > 0) {
+    else if (P.atmos > 0) {
         // The rim outside the disc: scattered sunlight, brightest sunward.
-        const double dx = (x - s.planet_x) / r, dy = (y - s.planet_y) / r;
+        const double dx = (x - P.x) / r, dy = (y - P.y) / r;
         const double d = std::sqrt(dx * dx + dy * dy);
         const double hgt = d - 1.0;
-        const double scale = 0.012 + 0.05 * s.atmos;
+        const double scale = 0.012 + 0.05 * P.atmos;
         if (hgt < 8 * scale) {
-            const Sun L = sun_of(s);
+            const Sun L = sun_of(*c.s);
             const double toward = (dx * L.x + dy * L.y) / std::max(d, 1e-9);
-            const double glow = std::exp(-hgt / scale) * s.atmos * smoothstep(-0.5, 0.6, toward);
-            out += atmos_colour(s.planet) * (0.9 * glow);
+            const double glow = std::exp(-hgt / scale) * P.atmos * smoothstep(-0.5, 0.6, toward);
+            out += atmos_colour(P.kind) * (0.9 * glow);
         }
     }
     if (cover > 0 && (front || !on)) out = out * (1 - cover) + ring * cover;
     return out;
+}
+
+// All the planets, far (small) to near (large).
+std::vector<std::size_t> planet_order(const Space& s) {
+    std::vector<std::size_t> o(s.planets.size());
+    for (std::size_t i = 0; i < o.size(); ++i) o[i] = i;
+    std::stable_sort(o.begin(), o.end(), [&](std::size_t a, std::size_t b) { return s.planets[a].r < s.planets[b].r; });
+    return o;
+}
+C3 planets_over(const Ctx& c, double x, double y, C3 sky) {
+    for (std::size_t i : c.porder)
+        if (c.s->planets[i].kind != PlanetKind::None) sky = planet_over(c, c.s->planets[i], x, y, sky);
+    return sky;
 }
 
 C3 light_at(const Ctx& c, double x, double y) {
@@ -867,7 +886,7 @@ C3 light_at(const Ctx& c, double x, double y) {
     if (c.v->space.colours == SpaceColours::Palette) col = C3{1, 1, 1} * (0.3 * col.r + 0.5 * col.g + 0.2 * col.b);
     col += stars_at(c, x, y, g.tau, c.s->spikes);
     if (kind == SpaceKind::Nebula) col += core_light(c, x, y, g.tau, c.s->spikes);
-    col = planet_over(c, x, y, col);   // s019
+    if (!c.s->planets.empty()) col = planets_over(c, x, y, col);   // s019/s020
     if (c.v->space.colours == SpaceColours::Mono) col = C3{1, 1, 1} * (0.2126 * col.r + 0.7152 * col.g + 0.0722 * col.b);
     return col;
 }
@@ -902,6 +921,22 @@ Rgb shown(const Ctx& c, const C3& l) {
 }
 
 }  // namespace
+
+int planet_at(const Space& s, double x, double y) {
+    const auto order = planet_order(s);
+    for (auto it = order.rbegin(); it != order.rend(); ++it) {
+        const Planet& P = s.planets[*it];
+        const double d = std::hypot(x - P.x, y - P.y) / P.r;
+        if (d <= 1.0) return static_cast<int>(*it);
+        if (P.rings > 0) {   // on its rings
+            const double u = (x - P.x) / P.r, v = (y - P.y) / P.r;
+            const double ru = 0.94 * u + 0.342 * v, rv = (-0.342 * u + 0.94 * v) / 0.28;
+            const double rr = std::hypot(ru, rv);
+            if (rr >= 1.35 && rr <= 1.35 + 1.25 * P.rings) return static_cast<int>(*it);
+        }
+    }
+    return -1;
+}
 
 void core_stars(const Space& s, CoreStar out[kCoreStars]) {
     const Layout L = layout_of(s);

@@ -1,4 +1,5 @@
 #include "ExplorerView.hpp"
+#include "core/Space.hpp"
 #include "Log.hpp"
 #include "Registry.hpp"
 
@@ -181,6 +182,10 @@ bool ExplorerView::cancel_drag() {
         m_drag = Drag::None;
         core::doc::figure_drag_cancel(m_journal);   // the figure goes back, no step
         return true;
+    case Drag::Planet:
+        m_drag = Drag::None;
+        core::doc::planet_drag_cancel(m_journal);   // s020: the planet goes back, no step
+        return true;
     case Drag::BoxIn: case Drag::BoxOut:
         m_drag = Drag::None;
         queue_draw();
@@ -232,7 +237,16 @@ void ExplorerView::worker_loop(std::stop_token st) {
         // s017: the sky is the heaviest CPU picture, so it gets a middle pass
         // too -- something sharp-ish within a moment, the full one after.
         const bool sky = job.view.family == core::Family::Space;
-        for (int step : {kPreviewStep, sky ? 2 : 0, 1}) {
+        const int steps[] = {kPreviewStep, sky ? 2 : 0, 1};
+        {
+            long long total = 0;
+            for (int s : steps)
+                if (s > 0 && !(job.live && s < kPreviewStep))
+                    total += static_cast<long long>((job.w + s - 1) / s) * ((job.h + s - 1) / s);
+            m_samples_total = std::max(total, 1LL);
+            m_samples_before = 0;
+        }
+        for (int step : steps) {
             if (step == 0) continue;
             if (job.live && step < kPreviewStep) break;   // the flight moves on before it could finish
             const auto t0 = clock::now();
@@ -247,6 +261,7 @@ void ExplorerView::worker_loop(std::stop_token st) {
             m_rows = 0;
             m_rows_total = (job.h + step - 1) / step;
             m_pass_step = step;
+            m_samples_per_row = (job.w + step - 1) / step;
             opt.rows_done = &m_rows;
             m_reports = job.view.family != core::Family::Ifs && job.view.family != core::Family::Decode &&
                         job.view.family != core::Family::Landscape;
@@ -257,6 +272,8 @@ void ExplorerView::worker_loop(std::stop_token st) {
                 m_done = Done{std::move(img), job.view, job.gen, step == 1, ms};
             }
             m_dispatch.emit();
+            m_samples_before += static_cast<long long>(m_rows_total.load()) * m_samples_per_row.load();
+            m_rows = 0;
         }
         {   // s019: idle, unless another request is already waiting
             std::lock_guard lk(m_mx);
@@ -272,8 +289,10 @@ ExplorerView::Progress ExplorerView::progress() const {
     using clock = std::chrono::steady_clock;
     p.seconds = std::chrono::duration<double>(clock::now().time_since_epoch() -
                                               clock::duration(m_busy_since.load())).count();
-    const int total = m_rows_total.load();
-    p.frac = total > 0 && m_reports.load() ? std::clamp(static_cast<double>(m_rows.load()) / total, 0.0, 1.0) : -1;
+    const double done = static_cast<double>(m_samples_before.load()) +
+                        static_cast<double>(m_rows.load()) * static_cast<double>(m_samples_per_row.load());
+    const long long total = m_samples_total.load();
+    p.frac = total > 0 && m_reports.load() ? std::clamp(done / static_cast<double>(total), 0.0, 1.0) : -1;
     p.sharpening = m_pass_step.load() == 1;
     return p;
 }
@@ -362,6 +381,20 @@ void ExplorerView::build_input() {
                 return;
             }
         }
+        if (!shift && !ctrl && m_doc.view().family == core::Family::Space) {   // s020: grab a planet
+            const core::View v = m_doc.view();
+            const core::Pt p = core::to_plane(v, x, y, view_w(), view_h());
+            const int i = core::planet_at(v.space, p.x, p.y);
+            if (i >= 0) {
+                const auto& P = v.space.planets[static_cast<std::size_t>(i)];
+                m_planet = i;
+                m_pdx = P.x - p.x; m_pdy = P.y - p.y;
+                m_drag = Drag::Planet;
+                core::doc::planet_drag_begin(m_journal);
+                if (m_on_planet) m_on_planet(i);
+                return;
+            }
+        }
         if (shift || ctrl) {
             m_drag = ctrl ? Drag::BoxOut : Drag::BoxIn;
             m_bx0 = m_bx1 = x;
@@ -400,6 +433,14 @@ void ExplorerView::build_input() {
                 f.x = gx; f.y = gy;
                 core::doc::figure_set(m_journal, m_doc, static_cast<std::size_t>(m_fig_sel), f);
             }
+            break;
+        }
+        case Drag::Planet: {   // s020: it follows the pointer, held where it was grabbed
+            double sx = 0, sy = 0;
+            g->get_start_point(sx, sy);
+            const core::Pt p = core::to_plane(m_doc.view(), sx + dx, sy + dy, view_w(), view_h());
+            if (m_planet >= 0)
+                core::doc::planet_move(m_journal, m_doc, static_cast<std::size_t>(m_planet), p.x + m_pdx, p.y + m_pdy);
             break;
         }
         case Drag::BoxIn: case Drag::BoxOut:
@@ -441,6 +482,8 @@ void ExplorerView::build_input() {
             core::doc::map_drag_end(m_journal);   // one step per drag of a copy
         } else if (was == Drag::Figure) {
             core::doc::figure_drag_end(m_journal);   // one step per drag of a figure
+        } else if (was == Drag::Planet) {
+            core::doc::planet_drag_end(m_journal);   // s020: one step per drag of a planet
         } else if (was == Drag::Pan) {
             core::doc::pan_end(m_journal);   // whatever moved is kept, as one step
         } else if (was == Drag::Paint) {

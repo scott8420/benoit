@@ -6,8 +6,10 @@
 //   * New scene draws another from the same recipe (seed).
 //   * The gas: how much, how stirred; the dust lanes; the field stars.
 //   * The light: the young stars' brightness, the exposure (glow).
-//   * s019: a planet in front (rocky, ocean, ice, gas giant): size, sun,
-//     atmosphere, rings, a moon, and Put it here.
+//   * s019/s020: planets in front (rocky, ocean, ice, gas giant), up to
+//     eight: pick one, Add, Remove; its kind, size, atmosphere, rings, a
+//     moon, Put it here; one sun for all. Drag a planet on the canvas to
+//     move it (ExplorerView); grabbing one selects it here.
 //   * Colours: a scheme (Natural, Hubble, Ember, Ice, Rose, Emerald, Mono,
 //     the palette, or Custom with a colour per gas); star spikes on / off.
 // Every control is a core::doc verb (the one door), so each change is a step.
@@ -30,6 +32,8 @@ public:
     SpacePanel(core::Document& doc, core::DocJournal& journal);
     ~SpacePanel() override;
     void refresh();
+    // s020: show planet i's controls (a planet grabbed on the canvas).
+    void select_planet(int i);
 
 private:
     // A slider shows for the kinds it has a label for (nebula, galaxy,
@@ -51,8 +55,13 @@ private:
     widgets::Box      m_kinds;
     widgets::Label    m_title;
     widgets::Button   m_new;
-    widgets::DropDown m_planet;        // s019
+    widgets::DropDown m_planet;        // s020: which planet
+    widgets::Button   m_add;
+    widgets::Button   m_remove;
+    widgets::Box      m_planet_box;    // the chosen planet's controls
+    widgets::DropDown m_pkind;
     widgets::Box      m_planet_row;
+    int               m_sel = 0;
     Gtk::Switch       m_moon;
     widgets::Button   m_here;
     widgets::DropDown m_scheme;

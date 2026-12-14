@@ -71,11 +71,23 @@ enum class SpaceKind { Nebula, Galaxy, Starfield };
 std::string_view space_kind_name(SpaceKind k);
 bool space_kind_from_name(std::string_view s, SpaceKind& out);
 
-// s019 -- a planet in front of the sky (any kind), or none.
+// s019 -- planets in front of the sky (any kind). None is kept only so a
+// bundle saved with "no planet" still reads.
 enum class PlanetKind { None, Rocky, Ocean, Ice, Gas };
 std::string_view planet_kind_name(PlanetKind k);
 bool planet_kind_from_name(std::string_view s, PlanetKind& out);
 inline constexpr double kMinPlanet = 1e-9, kMaxPlanet = 2.0;   // its radius, plane units
+inline constexpr std::size_t kMaxPlanets = 8;
+// s020 (Scott: "move the planet and add many planets"): each its own.
+struct Planet {
+    PlanetKind kind = PlanetKind::Rocky;
+    double x = 0.85, y = -0.5, r = 0.4;   // where (plane units) and how big
+    double atmos = 0.5;    // 0 airless .. 1 a thick, glowing atmosphere
+    double rings = 0;      // 0 none .. 1 broad
+    bool   moon  = false;
+    std::uint32_t seed = 1;   // its own surface
+    bool operator==(const Planet&) const = default;
+};
 
 enum class SpaceColours { Natural, Hubble, Palette, Ember, Ice, Rose, Emerald, Mono, Custom };
 // In the order the panel lists them.
@@ -102,13 +114,10 @@ struct Space {
     double twist = 0.5;    // 0 open arms .. 1 tightly wound
     double tilt  = 0.35;   // 0 face on .. 1 nearly edge on (78 degrees)
     double turn  = 30;     // degrees: how the galaxy (or the Milky Way's band) lies
-    // s019 -- the planet: where it is (plane units), how big, and its light.
-    PlanetKind planet = PlanetKind::None;
-    double planet_x = 0.85, planet_y = -0.5, planet_r = 0.4;
+    // s019/s020 -- the planets, drawn smallest first (the big ones are near),
+    // and the one sun that lights them all.
+    std::vector<Planet> planets;
     double sun   = 135;    // degrees: where its light comes from, on the screen (0 right, 90 up)
-    double atmos = 0.5;    // 0 airless .. 1 a thick, glowing atmosphere
-    double rings = 0;      // 0 none .. 1 broad
-    bool   moon  = false;
     // Custom colours: hydrogen-alpha, oxygen [O III], sulphur [S II]. Picking
     // one turns the Custom scheme on. They start as Natural's.
     Rgb    custom_ha{255, 41, 77}, custom_o3{26, 230, 204}, custom_s2{217, 13, 20};
@@ -139,6 +148,10 @@ Rgb space_sample(const View& v, double x, double y, double px);
 
 // Where the young stars that light the nebula sit (plane coordinates), and
 // how bright each is (relative). The first is the brightest.
+// s020: the planet drawn at (x, y) -- the nearest (largest) that covers
+// it, rings included -- or -1.
+int planet_at(const Space& s, double x, double y);
+
 struct CoreStar { double x = 0, y = 0, flux = 1; };
 inline constexpr int kCoreStars = 4;
 void core_stars(const Space& s, CoreStar out[kCoreStars]);

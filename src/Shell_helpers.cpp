@@ -136,7 +136,7 @@ bool Shell::on_busy_tick() {  // helper
     if (show != m_busy_box.get_visible()) m_busy_box.set_visible(show);
     if (!show) { if (m_busy_spin.get_spinning()) m_busy_spin.stop(); return true; }
     if (!m_busy_spin.get_spinning()) m_busy_spin.start();
-    const char* what = p.sharpening ? "Rendering" : "Previewing";
+    const char* what = "Rendering";   // s020: one bar over every pass
     if (p.frac >= 0) {
         m_busy_text.set_text(std::format("{} {:.0f}%", what, 100 * p.frac));
         m_busy_bar.set_fraction(p.frac);

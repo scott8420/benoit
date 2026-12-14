@@ -122,6 +122,8 @@ void Shell::bind_actions() {  // bindings: actions, model hooks, undo keys
         update_preview();
     });
     m_gpu.set_on_ready([this](bool) { choose_renderer(); update_status(); });
+    // s020: a planet grabbed in the sky shows in the Space panel.
+    m_explorer.set_on_planet([this](int i) { m_space_panel.select_planet(i); });
     m_explorer.set_on_rendered([this](double ms, int w, int h) {
         m_render_ms = ms;
         m_render_w = w;

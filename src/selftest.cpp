@@ -1934,14 +1934,17 @@ int main() {
     }
 
     {
-        std::cout << "\n-- s019: planets --\n";
+        std::cout << "\n-- s019/s020: planets --\n";
         using core::PlanetKind;
+        using core::Planet;
         core::View v = core::home_of(core::View{}, core::Family::Space);
         v.space.stars = 0; v.space.spikes = false;
-        v.space.planet = PlanetKind::Rocky;
-        v.space.planet_x = 0.5; v.space.planet_y = 0.2; v.space.planet_r = 0.4;
+        {
+            Planet P; P.kind = PlanetKind::Rocky; P.x = 0.5; P.y = 0.2; P.r = 0.4; P.atmos = 0;
+            v.space.planets = {P};
+        }
         v.space.sun = 0;   // the sun to the right
-        v.space.atmos = 0;
+        const auto P0 = [](core::View& w) -> Planet& { return w.space.planets[0]; };
         const double px = v.span / 300;
         const auto lum = [](const core::Light& l) { return 0.2126 * l.r + 0.7152 * l.g + 0.0722 * l.b; };
         check("planet: named and found by name", [] {
@@ -1950,30 +1953,30 @@ int main() {
         }());
         const double day = lum(core::space_light(v, 0.5 + 0.3, 0.2, px)), night = lum(core::space_light(v, 0.5 - 0.3, 0.2, px));
         check("planet: lit on the sun's side, dark on the other", day > 20 * night + 1e-4);
-        core::View none = v; none.space.planet = PlanetKind::None;
+        core::View none = v; none.space.planets.clear();
         // The nebula's bright heart, hidden by the planet's night side.
-        core::View cover = v; cover.space.planet_x = 0; cover.space.planet_y = 0; cover.space.sun = 180;
+        core::View cover = v; P0(cover).x = 0; P0(cover).y = 0; cover.space.sun = 180;
         core::CoreStar cs[core::kCoreStars];
         core::core_stars(v.space, cs);
         check("planet: it hides the sky behind it",
               lum(core::space_light(cover, cs[0].x + 0.1, cs[0].y, px)) < 0.2 * lum(core::space_light(none, cs[0].x + 0.1, cs[0].y, px)));
         check("planet: off the planet the sky is as before",
               core::space_sample(v, -1.2, -1.0, px) == core::space_sample(none, -1.2, -1.0, px));
-        core::View air = v; air.space.atmos = 1; air.space.planet = PlanetKind::Ocean;
-        core::View bare = air; bare.space.atmos = 0;
+        core::View air = v; P0(air).atmos = 1; P0(air).kind = PlanetKind::Ocean;
+        core::View bare = air; P0(bare).atmos = 0;
         const double rim_x = 0.5 + 0.4 * 1.03;   // just off the sunward limb
         check("planet: an atmosphere glows past the sunward limb",
               lum(core::space_light(air, rim_x, 0.2, px)) > lum(core::space_light(bare, rim_x, 0.2, px)) + 0.01);
         const core::Light ol = core::space_light(air, 0.5 + 0.38, 0.2, px);
         check("planet: an ocean world's rim is blue", ol.b > ol.r);
-        core::View ringed = v; ringed.space.planet = PlanetKind::Gas; ringed.space.rings = 0.8;
-        core::View plain = ringed; plain.space.rings = 0;
+        core::View ringed = v; P0(ringed).kind = PlanetKind::Gas; P0(ringed).rings = 0.8;
+        core::View plain = ringed; P0(plain).rings = 0;
         // Out along the rings' long axis, beside the planet, the rings show.
         const double ct = 0.94, st = 0.342, rx = 0.5 + 0.4 * 1.8 * ct, ry = 0.2 + 0.4 * 1.8 * st;
         check("planet: rings show beside the planet",
               lum(core::space_light(ringed, rx, ry, px)) > lum(core::space_light(plain, rx, ry, px)) + 0.05);
         // A moon.
-        core::View m = v; m.space.moon = true;
+        core::View m = v; P0(m).moon = true;
         int moon_px = 0;
         for (int j = 0; j < 60; ++j)
             for (int i = 0; i < 60; ++i) {
@@ -1991,22 +1994,79 @@ int main() {
             }
         const double mean = s1 / 400, sd = std::sqrt(std::max(0.0, s2 / 400 - mean * mean));
         check("planet: zoomed in x750, the ground still has detail", sd > 0.03 * mean);
+        // s020: many planets; the big (near) one covers the small (far) one.
+        core::View two = v;
+        {
+            Planet far; far.kind = PlanetKind::Ice; far.x = 0.5; far.y = 0.2; far.r = 0.15; far.atmos = 0; far.seed = 9;
+            two.space.planets.push_back(far);   // listed after, but smaller
+        }
+        check("planets: a second planet off the first shows on its own",
+              [&] { core::View o = two; o.space.planets[1].x = -1.0; o.space.planets[1].y = -0.8;
+                    return !(core::space_sample(o, -1.0, -0.8, px) == core::space_sample(v, -1.0, -0.8, px)); }());
+        check("planets: the nearer (larger) planet is in front",
+              core::space_sample(two, 0.5 + 0.05, 0.2, px) == core::space_sample(v, 0.5 + 0.05, 0.2, px));
+        check("planet_at: the topmost under the point", core::planet_at(two.space, 0.5, 0.2) == 0);
+        check("planet_at: the small one when it alone is there",
+              [&] { core::View o = two; o.space.planets[1].x = -1.0; o.space.planets[1].y = -0.8;
+                    return core::planet_at(o.space, -1.0, -0.8) == 1; }());
+        check("planet_at: empty sky is -1", core::planet_at(two.space, -1.5, 1.5) == -1);
+        check("planet_at: the rings count", core::planet_at(ringed.space, rx, ry) == 0);
         // The verbs.
         core::Document d;
         core::DocJournal j(d);
         d.set_door([&] { return j.open(); });
         { core::Document::Loading ld(d); d.put(core::Document::kView, none); }
-        check("planet verb: Put it here brings a rocky planet to the view",
-              core::doc::space_planet_here(j, d) && d.view().space.planet == PlanetKind::Rocky &&
-              d.view().space.planet_x == d.view().cx && std::fabs(d.view().space.planet_r - 0.3 * d.view().span) < 1e-12);
-        check("planet verb: a gas giant", core::doc::space_planet(j, d, PlanetKind::Gas) && d.view().space.planet == PlanetKind::Gas);
-        check("planet verb: size, clamped", core::doc::space_set(j, d, "planet_size", 50) && d.view().space.planet_r == core::kMaxPlanet);
+        const int a0 = core::doc::planet_add(j, d);
+        check("planet verb: Add puts a planet where the view is",
+              a0 == 0 && d.view().space.planets.size() == 1 && d.view().space.planets[0].x == d.view().cx &&
+              std::fabs(d.view().space.planets[0].r - 0.3 * d.view().span) < 1e-12);
+        const int a1 = core::doc::planet_add(j, d);
+        check("planet verb: a second, a new kind and surface",
+              a1 == 1 && d.view().space.planets[1].kind != d.view().space.planets[0].kind &&
+              d.view().space.planets[1].seed != d.view().space.planets[0].seed);
+        check("planet verb: a gas giant", core::doc::planet_kind(j, d, 1, PlanetKind::Gas) && d.view().space.planets[1].kind == PlanetKind::Gas);
+        check("planet verb: None is not a kind", !core::doc::planet_kind(j, d, 1, PlanetKind::None));
+        check("planet verb: size, clamped", core::doc::planet_set(j, d, 0, "size", 50) && d.view().space.planets[0].r == core::kMaxPlanet);
+        check("planet verb: no such planet", !core::doc::planet_set(j, d, 7, "size", 0.2) && !core::doc::planet_moon(j, d, 7, true));
         check("planet verb: the sun wraps", core::doc::space_set(j, d, "sun", 370) && std::fabs(d.view().space.sun - 10) < 1e-9);
-        check("planet verb: a moon", core::doc::space_moon(j, d, true) && d.view().space.moon);
+        check("planet verb: a moon", core::doc::planet_moon(j, d, 1, true) && d.view().space.planets[1].moon);
+        {
+            const std::size_t before = j.size();
+            core::doc::planet_drag_begin(j);
+            for (int k = 1; k <= 10; ++k) core::doc::planet_move(j, d, 1, 0.1 * k, -0.05 * k);
+            const bool ended = core::doc::planet_drag_end(j);
+            check("planet drag: ten moves are one step", ended && j.size() == before + 1 &&
+                  d.view().space.planets[1].x == 1.0 && d.view().space.planets[1].y == -0.5);
+            j.undo();
+            check("planet drag: one undo puts it back", d.view().space.planets[1].x != 1.0);
+            j.redo();
+            core::doc::planet_drag_begin(j);
+            core::doc::planet_move(j, d, 1, 3, 3);
+            core::doc::planet_drag_cancel(j);
+            check("planet drag: Esc leaves it where it was", d.view().space.planets[1].x == 1.0);
+        }
+        check("planet verb: Remove", core::doc::planet_remove(j, d, 0) && d.view().space.planets.size() == 1 &&
+                                     d.view().space.planets[0].kind == PlanetKind::Gas);
+        while (core::doc::planet_add(j, d) >= 0) {}
+        check("planet verb: at most eight", d.view().space.planets.size() == core::kMaxPlanets);
         core::View sv = d.view();
-        sv.space.rings = 0.7; sv.space.atmos = 0.2; sv.space.planet_x = -0.3; sv.space.planet_y = 0.9; sv.space.planet_r = 0.01;
+        sv.space.planets[0].rings = 0.7; sv.space.planets[0].atmos = 0.2; sv.space.planets[0].x = -0.3;
+        sv.space.planets[0].y = 0.9; sv.space.planets[0].r = 0.01;
         const auto back = core::decode_view(core::encode_view(sv));
-        check("bundle: the planet round-trips", back && back->space == sv.space);
+        check("bundle: the planets round-trip", back && back->space == sv.space);
+        // A bundle saved with the s019 one planet still opens.
+        {
+            core::View old = core::home_of(core::View{}, core::Family::Space);
+            std::string js = core::encode_view(old);
+            auto at = js.find("\"space\"");
+            if (at != std::string::npos) at = js.find('{', at);
+            if (at != std::string::npos)
+                js.insert(at + 1, "\"planet\":\"Ocean\",\"planet_x\":0.25,\"planet_y\":-0.5,\"planet_r\":0.2,\"atmos\":0.4,\"rings\":0.3,\"moon\":true,");
+            const auto lo = core::decode_view(js);
+            check("bundle: an s019 single planet still opens",
+                  at != std::string::npos && lo && lo->space.planets.size() == 1 && lo->space.planets[0].kind == PlanetKind::Ocean &&
+                  lo->space.planets[0].x == 0.25 && lo->space.planets[0].moon);
+        }
     }
 
     {

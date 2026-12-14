@@ -20,7 +20,15 @@ Gtk::Label* heading(const char* text) {
     l->add_css_class("heading");
     return l;
 }
-double field(const core::Space& S, const std::string& k) {
+double field(const core::Space& S, int sel, const std::string& k) {
+    if (k.starts_with("p.")) {   // s020: the chosen planet's
+        if (sel < 0 || static_cast<std::size_t>(sel) >= S.planets.size()) return 0;
+        const auto& P = S.planets[static_cast<std::size_t>(sel)];
+        if (k == "p.size") return std::log10(P.r);
+        if (k == "p.atmos") return P.atmos;
+        if (k == "p.rings") return P.rings;
+        return 0;
+    }
     if (k == "gas") return S.gas;
     if (k == "dust") return S.dust;
     if (k == "stars") return S.stars;
@@ -28,10 +36,7 @@ double field(const core::Space& S, const std::string& k) {
     if (k == "glow") return S.glow;
     if (k == "core") return S.core;
     if (k == "arms") return S.arms;
-    if (k == "planet_size") return std::log10(S.planet_r);
     if (k == "sun") return S.sun;
-    if (k == "atmos") return S.atmos;
-    if (k == "rings") return S.rings;
     if (k == "twist") return S.twist;
     if (k == "tilt") return S.tilt;
     if (k == "turn") return S.turn > 180 ? S.turn - 180 : S.turn;   // a disc looks the same turned half round
@@ -47,8 +52,11 @@ core::Rgb from_rgba(const Gdk::RGBA& r) {
     return {b(r.get_red()), b(r.get_green()), b(r.get_blue())};
 }
 constexpr core::SpaceKind kKinds[] = {core::SpaceKind::Nebula, core::SpaceKind::Galaxy, core::SpaceKind::Starfield};
-constexpr core::PlanetKind kPlanets[] = {core::PlanetKind::None, core::PlanetKind::Rocky, core::PlanetKind::Ocean,
-                                         core::PlanetKind::Ice, core::PlanetKind::Gas};
+constexpr core::PlanetKind kPlanets[] = {core::PlanetKind::Rocky, core::PlanetKind::Ocean, core::PlanetKind::Ice,
+                                         core::PlanetKind::Gas};
+std::string planet_label(const core::Planet& p, std::size_t i) {
+    return std::to_string(i + 1) + ". " + std::string(core::planet_kind_name(p.kind));
+}
 core::Rgb custom(const core::Space& S, int i) { return i == 0 ? S.custom_ha : i == 1 ? S.custom_o3 : S.custom_s2; }
 }  // namespace
 
@@ -62,7 +70,11 @@ void SpacePanel::slider(const std::string& key, double lo, double hi, double ste
     s->signal_value_changed().connect([this, s, key, scale_by] {
         if (m_syncing) return;
         const double x = s->get_value() / scale_by;
-        core::doc::space_set(m_journal, m_doc, key, key == "planet_size" ? std::pow(10.0, x) : x);   // size: a log slider
+        if (key.starts_with("p."))   // s020: the chosen planet; size is a log slider
+            core::doc::planet_set(m_journal, m_doc, static_cast<std::size_t>(std::max(0, m_sel)), key.substr(2),
+                                  key == "p.size" ? std::pow(10.0, x) : x);
+        else
+            core::doc::space_set(m_journal, m_doc, key, x);
     });
     auto row = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
     auto lab = Gtk::make_managed<Gtk::Label>(labels[0] ? labels[0] : labels[1] ? labels[1] : labels[2]);
@@ -70,7 +82,7 @@ void SpacePanel::slider(const std::string& key, double lo, double hi, double ste
     lab->set_width_chars(11);
     row->append(*lab);
     row->append(*s);
-    m_body.append(*row);
+    (key.starts_with("p.") ? m_planet_box : m_body).append(*row);
     m_sliders.push_back({key, s, row, lab, scale_by, {labels[0], labels[1], labels[2]}, {tips[0], tips[1], tips[2]}});
 }
 
@@ -81,6 +93,10 @@ SpacePanel::SpacePanel(core::Document& doc, core::DocJournal& journal)
       m_title("shell.space.title"),
       m_new("shell.space.new"),
       m_planet("shell.space.planet"),
+      m_add("shell.space.planet_add"),
+      m_remove("shell.space.planet_remove"),
+      m_planet_box("shell.space.planet_box", Gtk::Orientation::VERTICAL, 6),
+      m_pkind("shell.space.planet_kind"),
       m_planet_row("shell.space.planet_row", Gtk::Orientation::HORIZONTAL, 8),
       m_here("shell.space.here"),
       m_scheme("shell.space.scheme"),
@@ -153,47 +169,81 @@ SpacePanel::SpacePanel(core::Document& doc, core::DocJournal& journal)
            {"The exposure: faint and moody to blazing", "The exposure: faint and moody to blazing",
             "The exposure: faint and moody to blazing"});
 
-    // s019: a planet in front of the sky.
+    // s019/s020: planets in front of the sky, as many as eight.
     m_body.append(*Gtk::make_managed<Gtk::Separator>());
     auto prow = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
-    auto plab = heading("Planet");
+    auto plab = heading("Planets");
     plab->set_width_chars(11);
     prow->append(*plab);
-    m_planet.set_model(Gtk::StringList::create({"None", "Rocky", "Ocean", "Ice", "Gas giant"}));
+    m_planet.set_model(Gtk::StringList::create({}));
     m_planet.set_hexpand(true);
-    m_planet.set_tooltip_text("A planet in front of the sky, lit by a sun off the picture");
+    m_planet.set_tooltip_text("Which planet the controls below change (or click one in the picture)");
     m_planet.property_selected().signal_changed().connect([this] {
+        if (m_syncing) return;
         const auto i = m_planet.get_selected();
-        if (!m_syncing && i < std::size(kPlanets)) core::doc::space_planet(m_journal, m_doc, kPlanets[i]);
+        if (i != GTK_INVALID_LIST_POSITION) { m_sel = static_cast<int>(i); refresh(); }
     });
     prow->append(m_planet);
+    m_add.set_icon_name("list-add-symbolic");
+    m_add.set_tooltip_text("Add a planet in the middle of the view (up to eight)");
+    m_add.signal_clicked().connect([this] {
+        const int i = core::doc::planet_add(m_journal, m_doc);
+        if (i >= 0) select_planet(i);
+    });
+    prow->append(m_add);
+    m_remove.set_icon_name("list-remove-symbolic");
+    m_remove.set_tooltip_text("Remove this planet");
+    m_remove.signal_clicked().connect([this] {
+        if (core::doc::planet_remove(m_journal, m_doc, static_cast<std::size_t>(std::max(0, m_sel))))
+            select_planet(std::max(0, m_sel - 1));
+    });
+    prow->append(m_remove);
     m_body.append(*prow);
+
+    auto krow = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
+    auto klab = Gtk::make_managed<Gtk::Label>("Kind");
+    klab->set_xalign(0.0f);
+    klab->set_width_chars(11);
+    krow->append(*klab);
+    m_pkind.set_model(Gtk::StringList::create({"Rocky", "Ocean", "Ice", "Gas giant"}));
+    m_pkind.set_hexpand(true);
+    m_pkind.set_tooltip_text("What the planet is made of");
+    m_pkind.property_selected().signal_changed().connect([this] {
+        const auto i = m_pkind.get_selected();
+        if (!m_syncing && i < std::size(kPlanets))
+            core::doc::planet_kind(m_journal, m_doc, static_cast<std::size_t>(std::max(0, m_sel)), kPlanets[i]);
+    });
+    krow->append(m_pkind);
+    m_planet_box.append(*krow);
     const auto planet_slider = [this](const std::string& key, double lo, double hi, double step, double by,
                                       const char* label, const char* tip) {
         slider(key, lo, hi, step, by, {label, label, label}, {tip, tip, tip});
         m_sliders.back().planet = true;
     };
-    planet_slider("planet_size", -4, 0.3, 0.01, 1, "Size", "How big the planet is (Put it here sizes it to the view)");
-    planet_slider("sun", 0, 359, 1, 1, "Sun", "Where its light comes from: 0 right, 90 above, 180 left");
-    planet_slider("atmos", 0, 100, 1, 100, "Atmosphere", "Airless, or a glowing rim of air lit by the sun");
-    planet_slider("rings", 0, 100, 1, 100, "Rings", "None, or broad rings with a gap");
+    planet_slider("p.size", -4, 0.3, 0.01, 1, "Size", "How big the planet is; bigger ones are nearer and pass in front");
+    planet_slider("p.atmos", 0, 100, 1, 100, "Atmosphere", "Airless, or a glowing rim of air lit by the sun");
+    planet_slider("p.rings", 0, 100, 1, 100, "Rings", "None, or broad rings with a gap");
     auto mlab = Gtk::make_managed<Gtk::Label>("Moon");
     mlab->set_xalign(0.0f);
     m_planet_row.append(*mlab);
     m_moon.set_tooltip_text("A small moon beside the planet");
     m_moon.set_valign(Gtk::Align::CENTER);
     m_moon.property_active().signal_changed().connect([this] {
-        if (!m_syncing) core::doc::space_moon(m_journal, m_doc, m_moon.get_active());
+        if (!m_syncing) core::doc::planet_moon(m_journal, m_doc, static_cast<std::size_t>(std::max(0, m_sel)), m_moon.get_active());
     });
     m_planet_row.append(m_moon);
     auto gap = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 0);
     gap->set_hexpand(true);
     m_planet_row.append(*gap);
     m_here.set_label("Put it here");
-    m_here.set_tooltip_text("Move the planet to the middle of the view, a third of its height across");
-    m_here.signal_clicked().connect([this] { core::doc::space_planet_here(m_journal, m_doc); });
+    m_here.set_tooltip_text("Bring this planet to the middle of the view, a third of its height across");
+    m_here.signal_clicked().connect([this] {
+        core::doc::planet_here(m_journal, m_doc, static_cast<std::size_t>(std::max(0, m_sel)));
+    });
     m_planet_row.append(m_here);
-    m_body.append(m_planet_row);
+    m_planet_box.append(m_planet_row);
+    m_body.append(m_planet_box);
+    planet_slider("sun", 0, 359, 1, 1, "Sun", "Where the light on every planet comes from: 0 right, 90 above, 180 left");
 
     m_body.append(*Gtk::make_managed<Gtk::Separator>());
     m_body.append(*heading("Colours"));
@@ -266,6 +316,11 @@ SpacePanel::SpacePanel(core::Document& doc, core::DocJournal& journal)
 
 SpacePanel::~SpacePanel() { registry::remove(this); }
 
+void SpacePanel::select_planet(int i) {
+    m_sel = std::max(0, i);
+    refresh();
+}
+
 void SpacePanel::refresh() {
     const core::View v = m_doc.view();
     m_syncing = true;
@@ -280,14 +335,33 @@ void SpacePanel::refresh() {
     for (auto* c = m_kinds.get_first_child(); c; c = c->get_next_sibling(), ++i)
         if (auto* t = dynamic_cast<Gtk::ToggleButton*>(c)) t->set_active(kKinds[i] == v.space.kind);
     m_title.set_text(std::string(core::space_kind_name(v.space.kind)));
-    for (std::size_t p = 0; p < std::size(kPlanets); ++p)
-        if (kPlanets[p] == v.space.planet && m_planet.get_selected() != p) m_planet.set_selected(static_cast<guint>(p));
-    m_planet_row.set_visible(v.space.planet != core::PlanetKind::None);
-    m_moon.set_active(v.space.moon);
+    // s020: the planet list, and the chosen one's controls.
+    const auto& ps = v.space.planets;
+    const bool any = !ps.empty();
+    m_sel = any ? std::clamp(m_sel, 0, static_cast<int>(ps.size()) - 1) : 0;
+    {
+        auto list = std::dynamic_pointer_cast<Gtk::StringList>(m_planet.get_model());
+        std::vector<Glib::ustring> want;
+        for (std::size_t p = 0; p < ps.size(); ++p) want.emplace_back(planet_label(ps[p], p));
+        bool same = list && list->get_n_items() == want.size();
+        for (std::size_t p = 0; same && p < want.size(); ++p) same = list->get_string(static_cast<guint>(p)) == want[p];
+        if (list && !same) list->splice(0, list->get_n_items(), want);
+        if (any && m_planet.get_selected() != static_cast<guint>(m_sel)) m_planet.set_selected(static_cast<guint>(m_sel));
+    }
+    m_planet.set_sensitive(any);
+    m_add.set_sensitive(ps.size() < core::kMaxPlanets);
+    m_remove.set_sensitive(any);
+    m_planet_box.set_visible(any);
+    if (any) {
+        const auto& P = ps[static_cast<std::size_t>(m_sel)];
+        for (std::size_t p = 0; p < std::size(kPlanets); ++p)
+            if (kPlanets[p] == P.kind && m_pkind.get_selected() != p) m_pkind.set_selected(static_cast<guint>(p));
+        m_moon.set_active(P.moon);
+    }
     for (auto& s : m_sliders) {
-        const double want = field(v.space, s.key) * s.scale_by;
+        const double want = field(v.space, m_sel, s.key) * s.scale_by;
         if (std::fabs(s.scale->get_value() - want) > 1e-9) s.scale->set_value(want);
-        s.row->set_visible(s.labels[k] != nullptr && (!s.planet || v.space.planet != core::PlanetKind::None));
+        s.row->set_visible(s.labels[k] != nullptr && (!s.planet || any));
         if (s.labels[k]) { s.label->set_text(s.labels[k]); s.scale->set_tooltip_text(s.tips[k]); }
     }
     static const char* hints[] = {
@@ -300,7 +374,7 @@ void SpacePanel::refresh() {
         "The Milky Way from inside: the band is the disc of our own galaxy seen edge on, the light of "
         "billions of stars too faint to see one by one, split by the Great Rift of dust. The smudges "
         "are other galaxies."};
-    m_hint.set_text(hints[k]);
+    m_hint.set_text(std::string(hints[k]) + (any ? " Drag a planet to move it." : " + adds a planet."));
     m_spikes.set_active(v.space.spikes);
     m_syncing = false;
 }

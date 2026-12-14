@@ -180,7 +180,9 @@ const char* kSpace =
     "the soft terminator between day and night; water and ice add a glint where "
     "the sun reflects towards you. Air scatters blue light most (Rayleigh), so an "
     "ocean world wears a blue rim, brightest on the sunward side. Rings are a thin "
-    "disc of ice seen at a tilt: the near half crosses in front of the planet.\n\n";
+    "disc of ice seen at a tilt: the near half crosses in front of the planet. "
+    "With several planets, size stands in for distance: the bigger ones are "
+    "nearer and pass in front. Drag a planet to move it.\n\n";
 
 const char* kLand =
     "<b>Landscape: fractal terrain</b>\n"

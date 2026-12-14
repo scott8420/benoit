@@ -239,12 +239,22 @@ bool space_set(DocJournal& j, Document& d, const std::string& name, double value
 bool space_colours(DocJournal& j, Document& d, SpaceColours c);
 // s018: nebula, galaxy or starfield (one step; each keeps its own settings).
 bool space_kind(DocJournal& j, Document& d, SpaceKind k);
-// s019: the planet -- its kind (None hides it), put where the view is
-// centred at a third of its height (and Rocky if there was none), a moon.
-// space_set also takes planet_size (its radius), sun (degrees), atmos, rings.
-bool space_planet(DocJournal& j, Document& d, PlanetKind k);
-bool space_planet_here(DocJournal& j, Document& d);
-bool space_moon(DocJournal& j, Document& d, bool on);
+// s019/s020: planets. add puts a new one where the view is centred, a third
+// of its height across, and returns its index (-1 at kMaxPlanets); here
+// moves planet i there. planet_set: size (its radius), atmos, rings; drags
+// of a slider merge per planet and control. A drag of a planet on the
+// canvas is ONE step (begin, planet_move any number of times, end; cancel
+// puts it back). space_set takes sun (degrees), the light for them all.
+int  planet_add(DocJournal& j, Document& d);
+bool planet_remove(DocJournal& j, Document& d, std::size_t i);
+bool planet_kind(DocJournal& j, Document& d, std::size_t i, PlanetKind k);
+bool planet_set(DocJournal& j, Document& d, std::size_t i, const std::string& name, double value);
+bool planet_moon(DocJournal& j, Document& d, std::size_t i, bool on);
+bool planet_here(DocJournal& j, Document& d, std::size_t i);
+void planet_drag_begin(DocJournal& j);
+bool planet_move(DocJournal& j, Document& d, std::size_t i, double x, double y);
+bool planet_drag_end(DocJournal& j);
+void planet_drag_cancel(DocJournal& j);
 bool space_spikes(DocJournal& j, Document& d, bool on);
 // A custom gas colour (which: 0 hydrogen, 1 oxygen, 2 sulphur); it turns the
 // Custom scheme on. Picks of one colour merge ("spacecustom<which>").

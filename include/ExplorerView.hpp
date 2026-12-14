@@ -85,6 +85,8 @@ public:
     void set_figure_kind(std::function<core::FigureKind()> f) { m_figure_kind = std::move(f); }
     int  selected_figure() const { return m_fig_sel; }
     void select_figure(int i) { m_fig_sel = i; if (m_on_selection) m_on_selection(); }
+    // s020: a planet was grabbed on the canvas (the Space panel shows it).
+    void set_on_planet(std::function<void(int)> f) { m_on_planet = std::move(f); }
 
     // s008: BLEND / MASK. With the view's blend on, the photo is drawn over
     // the picture in its frame (core::blend_layer), see-through where the
@@ -152,7 +154,11 @@ private:
     // What the primary-button drag is doing, decided at press by the
     // modifiers: plain = pan (s002), Shift = box in, Ctrl = box out (s003).
     // Not Alt: GNOME may take Alt/Super+drag to move the window.
-    enum class Drag { None, Pan, BoxIn, BoxOut, MapMove, MapScale, MapTurn, Paint, Figure };
+    enum class Drag { None, Pan, BoxIn, BoxOut, MapMove, MapScale, MapTurn, Paint, Figure, Planet };
+    // s020: a planet grabbed in the sky: which, and where it sat from the pointer.
+    int    m_planet = -1;
+    double m_pdx = 0, m_pdy = 0;
+    std::function<void(int)> m_on_planet;
     Drag   m_drag = Drag::None;
     double m_bx0 = 0, m_by0 = 0, m_bx1 = 0, m_by1 = 0;   // the box, logical px
     void   draw_box(const Cairo::RefPtr<Cairo::Context>& cr);
@@ -209,6 +215,9 @@ private:
     std::atomic<bool>       m_busy{false};      // s019: progress
     std::atomic<bool>       m_reports{false};   // the family counts its rows
     std::atomic<int>        m_rows{0}, m_rows_total{0}, m_pass_step{0};
+    // s020: ONE bar over all the passes (coarse, middle, full), weighted by
+    // the samples each takes, so it never runs to 100% and starts again.
+    std::atomic<long long>  m_samples_before{0}, m_samples_per_row{0}, m_samples_total{0};
     std::atomic<std::int64_t> m_busy_since{0};  // steady_clock ticks
     unsigned                m_gen = 0;   // UI thread only
     Glib::Dispatcher        m_dispatch;

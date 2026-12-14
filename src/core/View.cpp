@@ -359,10 +359,7 @@ bool space_set(DocJournal& j, Document& d, const std::string& name, double x) {
     const double u = std::clamp(x, 0.0, 1.0);
     std::string label;
     if (name == "arms")       { S.arms = static_cast<int>(std::lround(std::clamp(x, 2.0, 6.0))); label = "Arms"; }   // s018
-    else if (name == "planet_size") { S.planet_r = std::clamp(x, kMinPlanet, kMaxPlanet); label = "Planet size"; }   // s019
-    else if (name == "sun")   { S.sun = std::fmod(std::fmod(x, 360.0) + 360.0, 360.0); label = "Sun"; }
-    else if (name == "atmos") { S.atmos = u; label = "Atmosphere"; }
-    else if (name == "rings") { S.rings = u; label = "Rings"; }
+    else if (name == "sun")   { S.sun = std::fmod(std::fmod(x, 360.0) + 360.0, 360.0); label = "Sun"; }   // s019
     else if (name == "turn")  { S.turn = std::fmod(std::fmod(x, 360.0) + 360.0, 360.0); label = "Turn"; }
     else if (name == "twist") { S.twist = u; label = "Twist"; }
     else if (name == "tilt")  { S.tilt = u; label = "Tilt"; }
@@ -380,24 +377,78 @@ bool space_kind(DocJournal& j, Document& d, SpaceKind k) {
     v.space.kind = k;
     return write(j, d, std::string(space_kind_name(k)), v);
 }
-bool space_planet(DocJournal& j, Document& d, PlanetKind k) {
+// s020: many planets, each its own.
+int planet_add(DocJournal& j, Document& d) {
     View v = d.view();
-    v.space.planet = k;
-    return write(j, d, k == PlanetKind::None ? std::string("No planet") : std::string(planet_kind_name(k)) + " planet", v);
+    auto& ps = v.space.planets;
+    if (ps.size() >= kMaxPlanets) return -1;
+    Planet p;
+    // The first in the middle; later ones smaller and to one side, round the
+    // view, so a new planet never lands exactly on an old one.
+    const std::size_t n = ps.size();
+    static constexpr double sizes[] = {1.0, 0.45, 0.7, 0.3};
+    static constexpr double spots[][2] = {{0, 0}, {-0.55, 0.25}, {0.55, -0.25}, {-0.5, -0.3}, {0.5, 0.3},
+                                          {0, 0.35}, {0, -0.35}, {-0.7, 0}};
+    p.x = v.cx + spots[n % 8][0] * v.span;
+    p.y = v.cy + spots[n % 8][1] * v.span;
+    p.r = std::clamp(0.3 * v.span * sizes[n % 4], kMinPlanet, kMaxPlanet);
+    // A new surface each time, and a new kind round the list.
+    std::uint32_t seed = v.space.seed * 7u + 1u;
+    for (const auto& q : ps) seed = std::max(seed, q.seed + 1u);
+    p.seed = seed;
+    static constexpr PlanetKind kinds[] = {PlanetKind::Rocky, PlanetKind::Ocean, PlanetKind::Gas, PlanetKind::Ice};
+    p.kind = kinds[ps.size() % 4];
+    if (p.kind == PlanetKind::Gas) p.rings = 0.5;
+    ps.push_back(p);
+    return write(j, d, "Add planet", v) ? static_cast<int>(ps.size()) - 1 : -1;
 }
-bool space_planet_here(DocJournal& j, Document& d) {
+bool planet_remove(DocJournal& j, Document& d, std::size_t i) {
     View v = d.view();
-    v.space.planet_x = v.cx;
-    v.space.planet_y = v.cy;
-    v.space.planet_r = std::clamp(0.3 * v.span, kMinPlanet, kMaxPlanet);
-    if (v.space.planet == PlanetKind::None) v.space.planet = PlanetKind::Rocky;
-    return write(j, d, "Planet here", v);
+    if (i >= v.space.planets.size()) return false;
+    v.space.planets.erase(v.space.planets.begin() + static_cast<std::ptrdiff_t>(i));
+    return write(j, d, "Remove planet", v);
 }
-bool space_moon(DocJournal& j, Document& d, bool on) {
+bool planet_kind(DocJournal& j, Document& d, std::size_t i, PlanetKind k) {
     View v = d.view();
-    v.space.moon = on;
+    if (i >= v.space.planets.size() || k == PlanetKind::None) return false;
+    v.space.planets[i].kind = k;
+    return write(j, d, std::string(planet_kind_name(k)) + " planet", v);
+}
+bool planet_set(DocJournal& j, Document& d, std::size_t i, const std::string& name, double x) {
+    View v = d.view();
+    if (i >= v.space.planets.size() || !std::isfinite(x)) return false;
+    Planet& P = v.space.planets[i];
+    std::string label;
+    if (name == "size")       { P.r = std::clamp(x, kMinPlanet, kMaxPlanet); label = "Planet size"; }
+    else if (name == "atmos") { P.atmos = std::clamp(x, 0.0, 1.0); label = "Atmosphere"; }
+    else if (name == "rings") { P.rings = std::clamp(x, 0.0, 1.0); label = "Rings"; }
+    else return false;
+    return write(j, d, label, v, "planet" + std::to_string(i) + name);
+}
+bool planet_moon(DocJournal& j, Document& d, std::size_t i, bool on) {
+    View v = d.view();
+    if (i >= v.space.planets.size()) return false;
+    v.space.planets[i].moon = on;
     return write(j, d, on ? "A moon" : "No moon", v);
 }
+bool planet_here(DocJournal& j, Document& d, std::size_t i) {
+    View v = d.view();
+    if (i >= v.space.planets.size()) return false;
+    Planet& P = v.space.planets[i];
+    P.x = v.cx; P.y = v.cy;
+    P.r = std::clamp(0.3 * v.span, kMinPlanet, kMaxPlanet);
+    return write(j, d, "Planet here", v);
+}
+void planet_drag_begin(DocJournal& j) { j.begin("Move planet", kIds); }
+bool planet_move(DocJournal& j, Document& d, std::size_t i, double x, double y) {
+    View v = d.view();
+    if (i >= v.space.planets.size() || !std::isfinite(x) || !std::isfinite(y)) return false;
+    v.space.planets[i].x = x;
+    v.space.planets[i].y = y;
+    return write(j, d, "Move planet", v, "planetmove" + std::to_string(i));
+}
+bool planet_drag_end(DocJournal& j) { return j.commit(); }
+void planet_drag_cancel(DocJournal& j) { j.cancel(); }
 bool space_colours(DocJournal& j, Document& d, SpaceColours c) {
     View v = d.view();
     v.space.colours = c;
@@ -694,9 +745,17 @@ const std::vector<Verb>& verbs() {
         {"space_spikes",   [](DocJournal& j, Document& d) { space_spikes(j, d, false); }},
         {"space_kind",     [](DocJournal& j, Document& d) { space_kind(j, d, SpaceKind::Galaxy); }},
         {"space_arms",     [](DocJournal& j, Document& d) { space_set(j, d, "arms", 4); space_set(j, d, "tilt", 0.6); }},
-        {"space_planet",   [](DocJournal& j, Document& d) { space_planet(j, d, PlanetKind::Gas); space_set(j, d, "rings", 0.5); }},
-        {"space_planet_here", [](DocJournal& j, Document& d) { zoom_at(j, d, 300, 200, W, H, 3.0); space_planet_here(j, d); }},
-        {"space_moon",     [](DocJournal& j, Document& d) { space_moon(j, d, true); }},
+        {"planet_add",     [](DocJournal& j, Document& d) { set_family(j, d, Family::Space); planet_add(j, d); }},
+        {"planet_remove",  [](DocJournal& j, Document& d) { planet_add(j, d); planet_add(j, d); planet_remove(j, d, 0); }},
+        {"planet_kind",    [](DocJournal& j, Document& d) { planet_add(j, d); planet_kind(j, d, 0, PlanetKind::Ice); }},
+        {"planet_set",     [](DocJournal& j, Document& d) { planet_add(j, d); planet_set(j, d, 0, "rings", 0.4); planet_set(j, d, 0, "rings", 0.6); }},
+        {"planet_moon",    [](DocJournal& j, Document& d) { planet_add(j, d); planet_moon(j, d, 0, true); }},
+        {"planet_here",    [](DocJournal& j, Document& d) { planet_add(j, d); zoom_at(j, d, 300, 200, W, H, 3.0); planet_here(j, d, 0); }},
+        {"planet_drag",    [](DocJournal& j, Document& d) {
+             planet_add(j, d);
+             planet_drag_begin(j);
+             for (int k = 1; k <= 3; ++k) planet_move(j, d, 0, 0.1 * k, -0.05 * k);
+             planet_drag_end(j); }},
         {"space_custom",   [](DocJournal& j, Document& d) { space_custom(j, d, 1, Rgb{10, 200, 90}); }},
         {"home",           [](DocJournal& j, Document& d) { zoom_at(j, d, 0, 0, W, H, 4.0); home(j, d); }},
     };
