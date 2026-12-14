@@ -182,7 +182,7 @@ const char* kSpace =
     "ocean world wears a blue rim, brightest on the sunward side. Rings are a thin "
     "disc of ice seen at a tilt: the near half crosses in front of the planet. "
     "With several planets, size stands in for distance: the bigger ones are "
-    "nearer and pass in front. Drag a planet to move it.\n\n";
+    "nearer and pass in front. Drag a planet, or its moon, to move it.\n\n";
 
 const char* kLand =
     "<b>Landscape: fractal terrain</b>\n"

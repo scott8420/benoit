@@ -182,7 +182,7 @@ bool ExplorerView::cancel_drag() {
         m_drag = Drag::None;
         core::doc::figure_drag_cancel(m_journal);   // the figure goes back, no step
         return true;
-    case Drag::Planet:
+    case Drag::Planet: case Drag::Moon:
         m_drag = Drag::None;
         core::doc::planet_drag_cancel(m_journal);   // s020: the planet goes back, no step
         return true;
@@ -216,7 +216,7 @@ void ExplorerView::request() {
         // s020: dragging a planet is live too: each coarse frame finishes and
         // the next starts from where the planet is now, instead of every move
         // cancelling the last frame before it shows (Scott: "it just lags").
-        const bool dragging = m_drag == Drag::Planet;
+        const bool dragging = m_drag == Drag::Planet || m_drag == Drag::Moon;
         m_job = Job{v, w, h, ++m_gen, nullptr, live || dragging};
         if ((v.trap.on || v.family == core::Family::Ifs || v.family == core::Family::Decode ||
              v.family == core::Family::Landscape) && m_photo_source) m_job->photo = m_photo_source(v.trap.photo);
@@ -388,6 +388,19 @@ void ExplorerView::build_input() {
         if (!shift && !ctrl && m_doc.view().family == core::Family::Space) {   // s020: grab a planet
             const core::View v = m_doc.view();
             const core::Pt p = core::to_plane(v, x, y, view_w(), view_h());
+            const int mi = core::moon_at(v.space, p.x, p.y);   // a moon first: it is small, and beside its planet
+            if (mi >= 0) {
+                const auto& P = v.space.planets[static_cast<std::size_t>(mi)];
+                double mx = 0, my = 0, mr = 0;
+                core::moon_spot(P, mx, my, mr);
+                m_planet = mi;
+                m_pdx = mx - p.x; m_pdy = my - p.y;
+                m_drag = Drag::Moon;
+                set_cursor("grabbing");
+                core::doc::moon_drag_begin(m_journal);
+                if (m_on_planet) m_on_planet(mi);
+                return;
+            }
             const int i = core::planet_at(v.space, p.x, p.y);
             if (i >= 0) {
                 const auto& P = v.space.planets[static_cast<std::size_t>(i)];
@@ -448,6 +461,14 @@ void ExplorerView::build_input() {
                 core::doc::planet_move(m_journal, m_doc, static_cast<std::size_t>(m_planet), p.x + m_pdx, p.y + m_pdy);
             break;
         }
+        case Drag::Moon: {   // s020: the moon round its planet
+            double sx = 0, sy = 0;
+            g->get_start_point(sx, sy);
+            const core::Pt p = core::to_plane(m_doc.view(), sx + dx, sy + dy, view_w(), view_h());
+            if (m_planet >= 0)
+                core::doc::moon_move(m_journal, m_doc, static_cast<std::size_t>(m_planet), p.x + m_pdx, p.y + m_pdy);
+            break;
+        }
         case Drag::BoxIn: case Drag::BoxOut:
             m_bx1 = m_bx0 + dx;
             m_by1 = m_by0 + dy;
@@ -487,7 +508,7 @@ void ExplorerView::build_input() {
             core::doc::map_drag_end(m_journal);   // one step per drag of a copy
         } else if (was == Drag::Figure) {
             core::doc::figure_drag_end(m_journal);   // one step per drag of a figure
-        } else if (was == Drag::Planet) {
+        } else if (was == Drag::Planet || was == Drag::Moon) {
             core::doc::planet_drag_end(m_journal);   // s020: one step per drag of a planet
             set_cursor(m_over_planet ? "grab" : "default");
             request();   // the full picture, now the planet has landed
@@ -566,9 +587,9 @@ void ExplorerView::build_input() {
         }
         if (m_drag == Drag::None && m_doc.view().family == core::Family::Space) {   // s020: planets can be grabbed
             const core::View v = m_doc.view();
+            const core::Pt q = core::to_plane(v, x, y, view_w(), view_h());
             const bool over = !v.space.planets.empty() &&
-                              core::planet_at(v.space, core::to_plane(v, x, y, view_w(), view_h()).x,
-                                              core::to_plane(v, x, y, view_w(), view_h()).y) >= 0;
+                              (core::planet_at(v.space, q.x, q.y) >= 0 || core::moon_at(v.space, q.x, q.y) >= 0);
             if (over != m_over_planet) { m_over_planet = over; set_cursor(over ? "grab" : "default"); }
         }
         if (m_on_hover) m_on_hover(core::to_plane(m_doc.view(), x, y, view_w(), view_h()));

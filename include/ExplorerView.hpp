@@ -154,7 +154,7 @@ private:
     // What the primary-button drag is doing, decided at press by the
     // modifiers: plain = pan (s002), Shift = box in, Ctrl = box out (s003).
     // Not Alt: GNOME may take Alt/Super+drag to move the window.
-    enum class Drag { None, Pan, BoxIn, BoxOut, MapMove, MapScale, MapTurn, Paint, Figure, Planet };
+    enum class Drag { None, Pan, BoxIn, BoxOut, MapMove, MapScale, MapTurn, Paint, Figure, Planet, Moon };
     // s020: a planet grabbed in the sky: which, and where it sat from the pointer.
     int    m_planet = -1;
     bool   m_over_planet = false;   // the pointer is on one (a grab hand)

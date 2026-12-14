@@ -255,6 +255,10 @@ void planet_drag_begin(DocJournal& j);
 bool planet_move(DocJournal& j, Document& d, std::size_t i, double x, double y);
 bool planet_drag_end(DocJournal& j);
 void planet_drag_cancel(DocJournal& j);
+// s020: a drag of a moon round its planet: moon_drag_begin, moon_move any
+// number of times, then planet_drag_end (or _cancel). ONE step.
+void moon_drag_begin(DocJournal& j);
+bool moon_move(DocJournal& j, Document& d, std::size_t i, double x, double y);
 bool space_spikes(DocJournal& j, Document& d, bool on);
 // A custom gas colour (which: 0 hydrogen, 1 oxygen, 2 sulphur); it turns the
 // Custom scheme on. Picks of one colour merge ("spacecustom<which>").

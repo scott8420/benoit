@@ -449,6 +449,19 @@ bool planet_move(DocJournal& j, Document& d, std::size_t i, double x, double y) 
     return write(j, d, "Move planet", v, "planetmove" + std::to_string(i));
 }
 bool planet_drag_end(DocJournal& j) { return j.commit(); }
+void moon_drag_begin(DocJournal& j) { j.begin("Move moon", kIds); }
+bool moon_move(DocJournal& j, Document& d, std::size_t i, double x, double y) {
+    View v = d.view();
+    if (i >= v.space.planets.size() || !std::isfinite(x) || !std::isfinite(y)) return false;
+    Planet& P = v.space.planets[i];
+    double dx = (x - P.x) / P.r, dy = (y - P.y) / P.r;
+    // Never inside the planet, never so far it leaves the picture's reach.
+    const double d0 = std::hypot(dx, dy);
+    const double want = std::clamp(d0, 1.3, 12.0);
+    if (d0 < 1e-9) { dx = want; dy = 0; } else { dx *= want / d0; dy *= want / d0; }
+    P.moon_dx = dx; P.moon_dy = dy;
+    return write(j, d, "Move moon", v, "moonmove" + std::to_string(i));
+}
 void planet_drag_cancel(DocJournal& j) { j.cancel(); }
 bool space_colours(DocJournal& j, Document& d, SpaceColours c) {
     View v = d.view();
@@ -756,6 +769,11 @@ const std::vector<Verb>& verbs() {
              planet_add(j, d);
              planet_drag_begin(j);
              for (int k = 1; k <= 3; ++k) planet_move(j, d, 0, 0.1 * k, -0.05 * k);
+             planet_drag_end(j); }},
+        {"moon_drag",      [](DocJournal& j, Document& d) {
+             planet_add(j, d); planet_moon(j, d, 0, true);
+             moon_drag_begin(j);
+             for (int k = 1; k <= 3; ++k) moon_move(j, d, 0, d.view().space.planets[0].x + 0.2 * k, d.view().space.planets[0].y);
              planet_drag_end(j); }},
         {"space_custom",   [](DocJournal& j, Document& d) { space_custom(j, d, 1, Rgb{10, 200, 90}); }},
         {"home",           [](DocJournal& j, Document& d) { zoom_at(j, d, 0, 0, W, H, 4.0); home(j, d); }},

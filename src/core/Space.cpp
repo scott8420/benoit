@@ -823,7 +823,7 @@ C3 rings_at(const Ctx& c, const Planet& P, double x, double y, double& cover, bo
 }
 
 // How far out a planet can touch the picture (rings, air, moon), in its radii.
-double reach(const Planet& P) { return P.moon ? 3.1 : std::max(1.0 + 0.4 * P.atmos, P.rings > 0 ? 1.4 + 1.25 * P.rings : 0.0); }
+double reach(const Planet& P) { return P.moon ? std::max(3.1, std::hypot(P.moon_dx, P.moon_dy) + 0.35) : std::max(1.0 + 0.4 * P.atmos, P.rings > 0 ? 1.4 + 1.25 * P.rings : 0.0); }
 
 // One planet, its moon and rings over the light `sky` behind it.
 C3 planet_over(const Ctx& c, const Planet& P, double x, double y, C3 sky) {
@@ -832,11 +832,11 @@ C3 planet_over(const Ctx& c, const Planet& P, double x, double y, C3 sky) {
     const std::uint32_t sd = P.seed * 2654435761u + 19u;
     // The moon, behind the planet's rings and beside it.
     if (P.moon) {
-        const double a = 0.6 + unit(hash2(P.seed, 4, 99u)) * 1.2;
-        const double mx = P.x + 2.7 * r * std::cos(a + 1.9), my = P.y + 2.7 * r * std::sin(a + 1.9);
+        double mx = 0, my = 0, mr = 0;
+        moon_spot(P, mx, my, mr);
         C3 mc;
         double nz;
-        if (sphere(c, PlanetKind::Rocky, mx, my, 0.27 * r, 0.0, x, y, sd + 500, mc, nz)) {
+        if (sphere(c, PlanetKind::Rocky, mx, my, mr, 0.0, x, y, sd + 500, mc, nz)) {
             const double grey = 0.2126 * mc.r + 0.7152 * mc.g + 0.0722 * mc.b;
             sky = C3{1, 1, 1} * grey * 0.9 + mc * 0.1;
         }
@@ -925,6 +925,30 @@ Rgb shown(const Ctx& c, const C3& l) {
 }
 
 }  // namespace
+
+void moon_spot(const Planet& P, double& mx, double& my, double& mr) {
+    mr = 0.27 * P.r;
+    if (P.moon_dx != 0 || P.moon_dy != 0) {
+        mx = P.x + P.moon_dx * P.r;
+        my = P.y + P.moon_dy * P.r;
+        return;
+    }
+    const double a = 0.6 + unit(hash2(P.seed, 4, 99u)) * 1.2;
+    mx = P.x + 2.7 * P.r * std::cos(a + 1.9);
+    my = P.y + 2.7 * P.r * std::sin(a + 1.9);
+}
+
+int moon_at(const Space& s, double x, double y) {
+    const auto order = planet_order(s);
+    for (auto it = order.rbegin(); it != order.rend(); ++it) {
+        const Planet& P = s.planets[*it];
+        if (!P.moon) continue;
+        double mx = 0, my = 0, mr = 0;
+        moon_spot(P, mx, my, mr);
+        if (std::hypot(x - mx, y - my) <= mr * 1.15) return static_cast<int>(*it);
+    }
+    return -1;
+}
 
 int planet_at(const Space& s, double x, double y) {
     const auto order = planet_order(s);

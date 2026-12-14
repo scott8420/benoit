@@ -85,6 +85,9 @@ struct Planet {
     double atmos = 0.5;    // 0 airless .. 1 a thick, glowing atmosphere
     double rings = 0;      // 0 none .. 1 broad
     double ring_see = 0.4; // s020: 0 solid rings .. 1 faint, see-through
+    // s020: where the moon is, from the planet's centre in its radii; both 0
+    // = its own spot from the seed (as before it could be dragged).
+    double moon_dx = 0, moon_dy = 0;
     bool   moon  = false;
     std::uint32_t seed = 1;   // its own surface
     bool operator==(const Planet&) const = default;
@@ -152,6 +155,10 @@ Rgb space_sample(const View& v, double x, double y, double px);
 // s020: the planet drawn at (x, y) -- the nearest (largest) that covers
 // it, rings included -- or -1.
 int planet_at(const Space& s, double x, double y);
+// s020: where planet P's moon is (plane units), and its radius.
+void moon_spot(const Planet& P, double& mx, double& my, double& mr);
+// The planet whose moon is at (x, y), or -1.
+int moon_at(const Space& s, double x, double y);
 
 struct CoreStar { double x = 0, y = 0, flux = 1; };
 inline constexpr int kCoreStars = 4;

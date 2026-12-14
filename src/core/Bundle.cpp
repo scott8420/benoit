@@ -125,9 +125,9 @@ std::string encode_view(const View& v) {
     sp["arms"] = v.space.arms;   sp["twist"] = v.space.twist;   // s018
     sp["tilt"] = v.space.tilt;   sp["turn"] = v.space.turn;
     sp["sun"] = v.space.sun;   // s019
-    sp["planets"] = nlohmann::ordered_json::array();   // s020: [kind, x, y, r, atmos, rings, moon, seed, ring_see]
+    sp["planets"] = nlohmann::ordered_json::array();   // s020: [kind, x, y, r, atmos, rings, moon, seed, ring_see, moon_dx, moon_dy]
     for (const auto& p : v.space.planets)
-        sp["planets"].push_back({std::string(planet_kind_name(p.kind)), p.x, p.y, p.r, p.atmos, p.rings, p.moon, p.seed, p.ring_see});
+        sp["planets"].push_back({std::string(planet_kind_name(p.kind)), p.x, p.y, p.r, p.atmos, p.rings, p.moon, p.seed, p.ring_see, p.moon_dx, p.moon_dy});
     for (auto [name, c] : {std::pair<const char*, Rgb>{"custom_ha", v.space.custom_ha}, {"custom_o3", v.space.custom_o3},
                            {"custom_s2", v.space.custom_s2}})
         sp[name] = {c.r, c.g, c.b};
@@ -268,6 +268,10 @@ std::optional<View> decode_view(const std::string& text, std::string* error) {
                 p.atmos = o[4].get<double>(); p.rings = o[5].get<double>(); p.moon = o[6].get<bool>();
                 p.seed = static_cast<std::uint32_t>(std::clamp(o[7].get<double>(), 0.0, 4294967295.0));
                 if (o.size() > 8 && finite_num(o[8])) p.ring_see = o[8].get<double>();
+                if (o.size() > 10 && finite_num(o[9]) && finite_num(o[10])) {
+                    p.moon_dx = std::clamp(o[9].get<double>(), -12.0, 12.0);
+                    p.moon_dy = std::clamp(o[10].get<double>(), -12.0, 12.0);
+                }
                 S.planets.push_back(p);
             }
         for (auto& p : S.planets) {

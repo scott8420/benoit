@@ -378,7 +378,7 @@ void SpacePanel::refresh() {
         "The Milky Way from inside: the band is the disc of our own galaxy seen edge on, the light of "
         "billions of stars too faint to see one by one, split by the Great Rift of dust. The smudges "
         "are other galaxies."};
-    m_hint.set_text(std::string(hints[k]) + (any ? " Drag a planet to move it." : " + adds a planet."));
+    m_hint.set_text(std::string(hints[k]) + (any ? " Drag a planet, or its moon, to move it." : " + adds a planet."));
     m_spikes.set_active(v.space.spikes);
     m_syncing = false;
 }
