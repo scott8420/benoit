@@ -24,13 +24,33 @@ std::string_view space_colours_name(SpaceColours c) {
     case SpaceColours::Natural: return "Natural";
     case SpaceColours::Hubble:  return "Hubble";
     case SpaceColours::Palette: return "Palette";
+    case SpaceColours::Ember:   return "Ember";
+    case SpaceColours::Ice:     return "Ice";
+    case SpaceColours::Rose:    return "Rose";
+    case SpaceColours::Emerald: return "Emerald";
+    case SpaceColours::Mono:    return "Mono";
+    case SpaceColours::Custom:  return "Custom";
     }
     return "Natural";
 }
 bool space_colours_from_name(std::string_view s, SpaceColours& out) {
-    for (SpaceColours c : {SpaceColours::Natural, SpaceColours::Hubble, SpaceColours::Palette})
+    for (SpaceColours c : space_colour_schemes())
         if (s == space_colours_name(c)) { out = c; return true; }
     return false;
+}
+const std::vector<SpaceColours>& space_colour_schemes() {
+    static const std::vector<SpaceColours> all = {
+        SpaceColours::Natural, SpaceColours::Hubble, SpaceColours::Ember, SpaceColours::Ice, SpaceColours::Rose,
+        SpaceColours::Emerald, SpaceColours::Mono, SpaceColours::Palette, SpaceColours::Custom};
+    return all;
+}
+std::string_view space_colours_label(SpaceColours c) {
+    switch (c) {
+    case SpaceColours::Natural: return "Natural (Orion)";
+    case SpaceColours::Hubble:  return "Hubble (Pillars)";
+    case SpaceColours::Palette: return "The palette";
+    default:                    return space_colours_name(c);
+    }
 }
 
 namespace {
@@ -192,11 +212,42 @@ Ctx context(const View& v, double px, double spx = 0) {
         }
         if (c.top <= 0.05) c.top = 0.98;   // brightest first: use the whole loop
     }
+    const auto mul = [](Rgb k) { return C3{k.r / 255.0, k.g / 255.0, k.b / 255.0}; };
     switch (v.space.colours) {
     case SpaceColours::Hubble:
         c.ha = {1.00, 0.62, 0.12};   // hydrogen -> gold
         c.o3 = {0.05, 0.45, 1.30};   // oxygen -> blue
         c.s2 = {1.00, 0.15, 0.05};   // sulphur -> red
+        break;
+    case SpaceColours::Ember:        // fire: orange gas, a yellow-white heart
+        c.ha = {1.00, 0.32, 0.04};
+        c.o3 = {1.00, 0.80, 0.35};
+        c.s2 = {0.70, 0.04, 0.02};
+        break;
+    case SpaceColours::Ice:          // cold: blue gas, a cyan-white heart
+        c.ha = {0.22, 0.45, 1.00};
+        c.o3 = {0.55, 0.95, 1.00};
+        c.s2 = {0.25, 0.15, 0.80};
+        break;
+    case SpaceColours::Rose:         // magenta gas, a violet heart
+        c.ha = {1.00, 0.16, 0.62};
+        c.o3 = {0.60, 0.45, 1.10};
+        c.s2 = {0.75, 0.05, 0.35};
+        break;
+    case SpaceColours::Emerald:      // green gas, an aqua heart
+        c.ha = {0.12, 0.85, 0.35};
+        c.o3 = {0.35, 0.85, 1.00};
+        c.s2 = {0.05, 0.45, 0.25};
+        break;
+    case SpaceColours::Mono:         // all the gases grey; the sky is made grey in light_at
+        c.ha = {0.75, 0.75, 0.75};
+        c.o3 = {1.00, 1.00, 1.00};
+        c.s2 = {0.55, 0.55, 0.55};
+        break;
+    case SpaceColours::Custom:
+        c.ha = mul(v.space.custom_ha);
+        c.o3 = mul(v.space.custom_o3);
+        c.s2 = mul(v.space.custom_s2);
         break;
     default:
         c.ha = {1.00, 0.16, 0.30};   // hydrogen-alpha: rose red
@@ -385,6 +436,7 @@ C3 light_at(const Ctx& c, double x, double y) {
     if (c.v->space.colours == SpaceColours::Palette) col = C3{1, 1, 1} * (0.3 * col.r + 0.5 * col.g + 0.2 * col.b);
     col += stars_at(c, x, y, g.tau, c.s->spikes);
     col += core_light(c, x, y, g.tau, c.s->spikes);
+    if (c.v->space.colours == SpaceColours::Mono) col = C3{1, 1, 1} * (0.2126 * col.r + 0.7152 * col.g + 0.0722 * col.b);
     return col;
 }
 

@@ -1783,8 +1783,39 @@ int main() {
         check("space verb: Hubble colours", core::doc::space_colours(j, d, SpaceColours::Hubble) &&
                                             d.view().space.colours == SpaceColours::Hubble);
         check("space verb: spikes off", core::doc::space_spikes(j, d, false) && !d.view().space.spikes);
+        check("space verb: a custom gas colour turns Custom on",
+              core::doc::space_custom(j, d, 0, core::Rgb{40, 90, 250}) && d.view().space.colours == SpaceColours::Custom &&
+              d.view().space.custom_ha == core::Rgb{40, 90, 250});
+        check("space verb: no fourth gas", !core::doc::space_custom(j, d, 3, core::Rgb{}));
+        {   // Every scheme is listed, named, found by name, and paints its own sky.
+            bool named = true;
+            std::vector<core::Rgb> seen;
+            for (auto c : core::space_colour_schemes()) {
+                SpaceColours back = SpaceColours::Natural;
+                named = named && core::space_colours_from_name(core::space_colours_name(c), back) && back == c &&
+                        !core::space_colours_label(c).empty();
+                core::View w = gas; w.space.colours = c;
+                w.space.custom_ha = core::Rgb{40, 90, 250};   // (Custom starts as Natural)
+                seen.push_back(core::space_sample(w, cs[0].x + 0.9, cs[0].y + 0.3, px));
+            }
+            check("space: every colour scheme is named and found by name", named && core::space_colour_schemes().size() == 9);
+            int distinct = 0;
+            for (std::size_t a = 0; a < seen.size(); ++a) {
+                bool dup = false;
+                for (std::size_t b = 0; b < a; ++b) dup = dup || seen[a] == seen[b];
+                distinct += !dup;
+            }
+            check("space: each scheme paints the gas its own colour", distinct == static_cast<int>(seen.size()));
+            core::View mono = gas; mono.space.colours = SpaceColours::Mono;
+            const core::Rgb m = core::space_sample(mono, cs[0].x + 0.5, cs[0].y, px);
+            check("space: Mono is black and white", m.r == m.g && m.g == m.b);
+            core::View ice = gas; ice.space.colours = SpaceColours::Ice;
+            const core::Light il = core::space_light(ice, cs[0].x + 1.2, cs[0].y, px);
+            check("space: Ice is blue gas", il.b > il.r);
+        }
         // Saved and loaded.
         core::View sv = d.view();
+        sv.space.custom_o3 = core::Rgb{1, 2, 3};
         sv.space.gas = 0.31; sv.space.swirl = 0.77; sv.space.glow = 0.2; sv.space.core = 0.9; sv.space.stars = 0.05;
         const auto back = core::decode_view(core::encode_view(sv));
         check("bundle: the space scene round-trips", back && back->space == sv.space && back->family == core::Family::Space);

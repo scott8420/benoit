@@ -122,6 +122,9 @@ std::string encode_view(const View& v) {
     sp["swirl"] = v.space.swirl; sp["glow"] = v.space.glow;   sp["core"] = v.space.core;
     sp["colours"] = std::string(space_colours_name(v.space.colours));
     sp["spikes"] = v.space.spikes;
+    for (auto [name, c] : {std::pair<const char*, Rgb>{"custom_ha", v.space.custom_ha}, {"custom_o3", v.space.custom_o3},
+                           {"custom_s2", v.space.custom_s2}})
+        sp[name] = {c.r, c.g, c.b};
     j["space"] = sp;
     return j.dump(2) + "\n";
 }
@@ -227,6 +230,13 @@ std::optional<View> decode_view(const std::string& text, std::string* error) {
             *field = std::clamp(*field, 0.0, 1.0);
         }
         take(sp, "spikes", S.spikes);
+        for (auto [name, c] : {std::pair<const char*, Rgb*>{"custom_ha", &S.custom_ha}, {"custom_o3", &S.custom_o3},
+                               {"custom_s2", &S.custom_s2}})
+            if (sp.contains(name) && sp[name].is_array() && sp[name].size() == 3 && finite_num(sp[name][0]) &&
+                finite_num(sp[name][1]) && finite_num(sp[name][2]))
+                *c = {static_cast<std::uint8_t>(std::clamp(sp[name][0].get<double>(), 0.0, 255.0)),
+                      static_cast<std::uint8_t>(std::clamp(sp[name][1].get<double>(), 0.0, 255.0)),
+                      static_cast<std::uint8_t>(std::clamp(sp[name][2].get<double>(), 0.0, 255.0))};
     }
     if (j.contains("land") && j["land"].is_object()) {   // s013
         const auto& ld = j["land"];

@@ -3,9 +3,10 @@
 
 #include <gtkmm/label.h>
 #include <gtkmm/separator.h>
-#include <gtkmm/togglebutton.h>
+#include <gtkmm/stringlist.h>
 
 #include <chrono>
+#include <algorithm>
 #include <cmath>
 
 namespace benoit {
@@ -26,8 +27,16 @@ double field(const core::Space& S, const std::string& k) {
     if (k == "core") return S.core;
     return 0;
 }
-constexpr core::SpaceColours kColours[] = {core::SpaceColours::Natural, core::SpaceColours::Hubble,
-                                           core::SpaceColours::Palette};
+Gdk::RGBA to_rgba(core::Rgb c) {
+    Gdk::RGBA r;
+    r.set_rgba(c.r / 255.0, c.g / 255.0, c.b / 255.0, 1.0);
+    return r;
+}
+core::Rgb from_rgba(const Gdk::RGBA& r) {
+    const auto b = [](double x) { return static_cast<std::uint8_t>(std::lround(std::clamp(x, 0.0, 1.0) * 255)); };
+    return {b(r.get_red()), b(r.get_green()), b(r.get_blue())};
+}
+core::Rgb custom(const core::Space& S, int i) { return i == 0 ? S.custom_ha : i == 1 ? S.custom_o3 : S.custom_s2; }
 }  // namespace
 
 Gtk::Box* SpacePanel::slider(const char* label, const std::string& key, const char* tip) {
@@ -54,7 +63,10 @@ SpacePanel::SpacePanel(core::Document& doc, core::DocJournal& journal)
     : m_doc(doc), m_journal(journal),
       m_body("shell.space.body", Gtk::Orientation::VERTICAL, 6),
       m_new("shell.space.new"),
-      m_colours("shell.space.colours", Gtk::Orientation::HORIZONTAL, 0),
+      m_scheme("shell.space.scheme"),
+      m_custom("shell.space.custom", Gtk::Orientation::HORIZONTAL, 8),
+      m_dialog(Gtk::ColorDialog::create()),
+      m_gas{Gtk::ColorDialogButton(m_dialog), Gtk::ColorDialogButton(m_dialog), Gtk::ColorDialogButton(m_dialog)},
       m_hint("shell.space.hint") {
     set_name("shell.space");
     registry::add("shell.space", this);
@@ -84,24 +96,46 @@ SpacePanel::SpacePanel(core::Document& doc, core::DocJournal& journal)
     m_body.append(*slider("Young stars", "core", "The hot young stars at the heart: how bright, how far their light reaches"));
     m_body.append(*slider("Glow", "glow", "The exposure: faint and moody to blazing"));
 
+    m_body.append(*Gtk::make_managed<Gtk::Separator>());
+    m_body.append(*heading("Colours"));
     auto crow = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
-    m_colours.add_css_class("linked");
-    m_colours.set_hexpand(true);
-    Gtk::ToggleButton* first = nullptr;
-    for (auto c : kColours) {
-        auto t = Gtk::make_managed<Gtk::ToggleButton>(std::string(core::space_colours_name(c)));
-        t->set_hexpand(true);
-        t->set_tooltip_text(c == core::SpaceColours::Natural ? "As the eye would see it: hydrogen red, oxygen teal"
-                            : c == core::SpaceColours::Hubble ? "The Hubble palette: sulphur red, hydrogen gold, oxygen blue"
-                                                              : "The gas's brightness through the palette (pick one in the header)");
-        if (first) t->set_group(*first); else first = t;
-        t->signal_toggled().connect([this, t, c] {
-            if (!m_syncing && t->get_active()) core::doc::space_colours(m_journal, m_doc, c);
-        });
-        m_colours.append(*t);
+    auto clab = Gtk::make_managed<Gtk::Label>("Scheme");
+    clab->set_xalign(0.0f);
+    clab->set_width_chars(11);
+    crow->append(*clab);
+    {
+        std::vector<Glib::ustring> names;
+        for (auto c : core::space_colour_schemes()) names.emplace_back(std::string(core::space_colours_label(c)));
+        m_scheme.set_model(Gtk::StringList::create(names));
     }
-    crow->append(m_colours);
+    m_scheme.set_hexpand(true);
+    m_scheme.set_tooltip_text("The colour each glowing gas is shown in. Natural is roughly what the eye would see; "
+                              "Hubble is the Pillars of Creation's mapping; Custom lets you pick all three");
+    m_scheme.property_selected().signal_changed().connect([this] {
+        const auto& all = core::space_colour_schemes();
+        const auto i = m_scheme.get_selected();
+        if (!m_syncing && i < all.size()) core::doc::space_colours(m_journal, m_doc, all[i]);
+    });
+    crow->append(m_scheme);
     m_body.append(*crow);
+    static const char* gas_names[] = {"Hydrogen", "Oxygen", "Sulphur"};
+    static const char* gas_tips[] = {"Hydrogen-alpha: the whole cloud's glow",
+                                     "Oxygen [O III]: the heart, near the young stars",
+                                     "Sulphur [S II]: the fringes and filaments"};
+    for (int i = 0; i < 3; ++i) {
+        auto box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 2);
+        box->set_hexpand(true);
+        m_gas[i].set_tooltip_text(gas_tips[i]);
+        m_gas[i].property_rgba().signal_changed().connect([this, i] {
+            if (!m_syncing) core::doc::space_custom(m_journal, m_doc, i, from_rgba(m_gas[i].get_rgba()));
+        });
+        auto l = Gtk::make_managed<Gtk::Label>(gas_names[i]);
+        l->add_css_class("caption");
+        box->append(m_gas[i]);
+        box->append(*l);
+        m_custom.append(*box);
+    }
+    m_body.append(m_custom);
 
     auto srow = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
     auto slab = Gtk::make_managed<Gtk::Label>("Star spikes");
@@ -133,9 +167,12 @@ SpacePanel::~SpacePanel() { registry::remove(this); }
 void SpacePanel::refresh() {
     const core::View v = m_doc.view();
     m_syncing = true;
-    int i = 0;
-    for (auto* c = m_colours.get_first_child(); c; c = c->get_next_sibling(), ++i)
-        if (auto* t = dynamic_cast<Gtk::ToggleButton*>(c)) t->set_active(kColours[i] == v.space.colours);
+    const auto& all = core::space_colour_schemes();
+    for (std::size_t i = 0; i < all.size(); ++i)
+        if (all[i] == v.space.colours && m_scheme.get_selected() != i) m_scheme.set_selected(static_cast<guint>(i));
+    for (int i = 0; i < 3; ++i)
+        if (!(from_rgba(m_gas[i].get_rgba()) == custom(v.space, i))) m_gas[i].set_rgba(to_rgba(custom(v.space, i)));
+    m_custom.set_visible(v.space.colours == core::SpaceColours::Custom);
     for (auto& s : m_sliders) {
         const double want = field(v.space, s.key) * 100.0;
         if (std::fabs(s.scale->get_value() - want) > 1e-9) s.scale->set_value(want);

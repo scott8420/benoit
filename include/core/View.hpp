@@ -237,6 +237,9 @@ bool space_seed(DocJournal& j, Document& d, std::uint32_t seed);
 bool space_set(DocJournal& j, Document& d, const std::string& name, double value);
 bool space_colours(DocJournal& j, Document& d, SpaceColours c);
 bool space_spikes(DocJournal& j, Document& d, bool on);
+// A custom gas colour (which: 0 hydrogen, 1 oxygen, 2 sulphur); it turns the
+// Custom scheme on. Picks of one colour merge ("spacecustom<which>").
+bool space_custom(DocJournal& j, Document& d, int which, Rgb c);
 // s014 -- figures. add returns the new index (-1 at kMaxFigures); a drag of
 // a figure is ONE step (begin, figure_set any number of times, end; cancel
 // puts it back); size merges per figure ("figsize<i>").

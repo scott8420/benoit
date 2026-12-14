@@ -378,6 +378,16 @@ bool space_spikes(DocJournal& j, Document& d, bool on) {
     return write(j, d, on ? "Star spikes" : "No star spikes", v);
 }
 
+bool space_custom(DocJournal& j, Document& d, int which, Rgb c) {
+    View v = d.view();
+    Rgb* slot = which == 0 ? &v.space.custom_ha : which == 1 ? &v.space.custom_o3 : which == 2 ? &v.space.custom_s2 : nullptr;
+    if (!slot) return false;
+    *slot = c;
+    v.space.colours = SpaceColours::Custom;
+    static const char* names[] = {"Hydrogen colour", "Oxygen colour", "Sulphur colour"};
+    return write(j, d, names[which], v, "spacecustom" + std::to_string(which));
+}
+
 int figure_add(DocJournal& j, Document& d, const Figure& f) {
     View v = d.view();
     if (v.land.figures.size() >= kMaxFigures) return -1;
@@ -651,6 +661,7 @@ const std::vector<Verb>& verbs() {
         {"space_set",      [](DocJournal& j, Document& d) { space_set(j, d, "dust", 0.8); space_set(j, d, "dust", 0.9); }},
         {"space_colours",  [](DocJournal& j, Document& d) { space_colours(j, d, SpaceColours::Hubble); }},
         {"space_spikes",   [](DocJournal& j, Document& d) { space_spikes(j, d, false); }},
+        {"space_custom",   [](DocJournal& j, Document& d) { space_custom(j, d, 1, Rgb{10, 200, 90}); }},
         {"home",           [](DocJournal& j, Document& d) { zoom_at(j, d, 0, 0, W, H, 4.0); home(j, d); }},
     };
     return table;

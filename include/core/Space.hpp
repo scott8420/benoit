@@ -24,9 +24,13 @@
 //   glow     the exposure: faint and moody .. blown-out bright
 //   core     how bright the young stars are, so how far their light reaches
 //
-// Colours: Natural (the eye's colours, hydrogen red and oxygen teal), Hubble
-// (the "Pillars of Creation" mapping: sulphur red, hydrogen gold-green,
-// oxygen blue), or Palette (the view's palette, by how brightly the gas glows).
+// Colours (Scott: "can it have a color scheme setting?"): a scheme gives each
+// of the three glowing gases its colour. Natural (the eye's colours, hydrogen
+// red and oxygen teal, as Orion), Hubble (the "Pillars of Creation" mapping:
+// sulphur red, hydrogen gold, oxygen blue), Ember, Ice, Rose, Emerald, Mono
+// (black and white, the whole sky), Palette (the view's palette, by how
+// brightly the gas glows), or Custom (three colours you pick).
+// Bundles save the scheme by name, so the enum order is free.
 //
 // ── the camera ─────────────────────────────────────────────────────────────
 // The plane's: (cx, cy) the centre, span the height of the window -- so pan,
@@ -39,6 +43,7 @@
 #include <atomic>
 #include <cstdint>
 #include <string_view>
+#include <vector>
 
 namespace benoit::core {
 
@@ -48,7 +53,11 @@ enum class SpaceKind { Nebula };
 std::string_view space_kind_name(SpaceKind k);
 bool space_kind_from_name(std::string_view s, SpaceKind& out);
 
-enum class SpaceColours { Natural, Hubble, Palette };
+enum class SpaceColours { Natural, Hubble, Palette, Ember, Ice, Rose, Emerald, Mono, Custom };
+// In the order the panel lists them.
+const std::vector<SpaceColours>& space_colour_schemes();
+// What the panel calls a scheme ("Natural (Orion)").
+std::string_view space_colours_label(SpaceColours c);
 std::string_view space_colours_name(SpaceColours c);
 bool space_colours_from_name(std::string_view s, SpaceColours& out);
 
@@ -63,6 +72,9 @@ struct Space {
     double core  = 0.5;   // 0 .. 1
     SpaceColours colours = SpaceColours::Natural;
     bool   spikes = true;  // diffraction spikes on the bright stars (a telescope's)
+    // Custom colours: hydrogen-alpha, oxygen [O III], sulphur [S II]. Picking
+    // one turns the Custom scheme on. They start as Natural's.
+    Rgb    custom_ha{255, 41, 77}, custom_o3{26, 230, 204}, custom_s2{217, 13, 20};
     bool operator==(const Space&) const = default;
 };
 

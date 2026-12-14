@@ -160,7 +160,10 @@ const char* kSpace =
     "step fainter there are about four times as many.\n\n"
     "<b>Colours.</b> <i>Natural</i> is roughly what the eye would see. <i>Hubble</i> is "
     "the mapping made famous by the Pillars of Creation: sulphur shown red, hydrogen "
-    "green-gold, oxygen blue, so the chemistry can be read off the picture.\n\n";
+    "green-gold, oxygen blue, so the chemistry can be read off the picture. "
+    "Astronomers choose these false colours freely, and so can you: the other schemes "
+    "(Ember, Ice, Rose, Emerald, Mono) and <i>Custom</i> give each gas a colour of your "
+    "choosing.\n\n";
 
 const char* kLand =
     "<b>Landscape: fractal terrain</b>\n"
