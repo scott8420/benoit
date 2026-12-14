@@ -1,46 +1,67 @@
 # Benoit
 
-A fractal workshop for GNOME: explore Mandelbrot and Julia sets live, then
-bring in a photo -- a tree, a landscape, a portrait -- and fractalize it with
-orbit traps, IFS collage (Barnsley's collage theorem and the chaos game) or a
-fractal-decode rebuild, masking where the fractal takes over.
+A fractal workshop for GNOME. Explore the Mandelbrot and Julia sets live,
+then bring in a photo (a tree, a landscape, a portrait) and turn it into a
+fractal. You can also grow fractal landscapes and fly through them.
 
-Named for Benoit Mandelbrot. gtkmm 4 / C++23, started from the Cairn seed.
+Named for Benoit Mandelbrot. gtkmm 4, C++23, MIT licence.
 
-**Status:** s016 -- the explorer: Mandelbrot, Julia, Burning Ship, Tricorn,
-Multibrot³ and Newton, drawn live on the GPU (the CPU past single
-precision). Drag to pan, scroll to zoom, Shift/Ctrl+drag a box to zoom in/out,
-hover the Mandelbrot to preview its Julia sets, right-click to open one, edit
-the palette; every move undoable. s005: open or drop a photo and weave it
-into the spirals with an orbit trap; save your work as a `.benoit` folder
-(the view and a copy of the photo). s006: the IFS family (Barnsley's fern,
-a tree, Sierpinski) drawn with the chaos game and coloured from the photo; a
-collage editor to lay the copies over the photo by hand, or auto-fit them to
-its subject; and "The maths" in the F9 drawer. s007: fractal decode -- the
-photo rewritten as self-similar rules and drawn back from grey; zoom in past
-its pixels and the rules invent the detail. s008: blend / mask -- lay the
-photo over the fractal and paint where the fractal shows through; a face
-keeps its likeness while the rest dissolves. s009: File > Export (Ctrl+E)
-renders the view at any size -- tiled, with progress and Cancel -- to PNG,
-TIFF or JPEG. s010: Space flies the camera around the fractal -- a random
-tour of the edge, in, out and about, or keys you set with K -- and the
-flight exports as a video (with ffmpeg) or frames. s011: exports are
-smoothed (several samples a pixel), so flight movies no longer shimmer.
-s012: flights export as 16:9 H.264 (720p, 1080p or 4K) at a chosen quality.
-s013: Landscape -- fractal terrain (rolling hills, ridged mountains, alien
+## What it does
+
+**Explore.** Mandelbrot, Julia, Burning Ship, Tricorn, Multibrot³ and Newton,
+drawn live on the GPU and handed to the CPU in double precision once you zoom
+past what single precision can show (down to about 10¹² ×).
+
+- Drag to pan, scroll to zoom, Shift/Ctrl + drag a box to zoom in or out
+- Hover the Mandelbrot set to preview its Julia sets; right-click to open one
+- Edit the palette; every move can be undone
+
+**Fractalize a photo**, four ways:
+
+- **Orbit trap**: the photo is woven, shrunk and twisted into every spiral
+  and bulb of the set
+- **IFS collage**: Barnsley's fern, a tree, Sierpinski, or your own collage
+  of copies laid over the photo by hand, or auto-fitted to its subject, and
+  drawn with the chaos game in the photo's colours
+- **Fractal decode**: the photo rewritten as self-similar rules and rebuilt
+  from plain grey; zoom in past its pixels and the rules invent new detail
+- **Blend / mask**: paint where the fractal shows through, so a face keeps
+  its likeness while the rest dissolves
+
+**Landscapes.** Fractal terrain (rolling hills, ridged mountains or alien
 mesas) seen from a camera you walk and fly, with sun, shadows, haze, water
-and snow; open a photo and its skyline shapes the mountains and its light
-colours the world. s014: people -- Shift+click the land to stand a traveller,
-a walker or the photo's own person (rebuilt from its fractal rules) there,
-lit and shadowed by the land's sun. s015: weather -- rain wears the
-mountains into gullies, gathers into rivers and lakes that mirror the hills,
-falls in steps over cliffs as waterfalls, and cumulus drift among the peaks,
-shading the land. s016: fly over it -- banking through the valleys, climbing
-over the ridges, the clouds drifting by -- and export the flight as a film.
+and snow. Open a photo and its skyline shapes the mountains and its light
+colours the world. Rain wears gullies, gathers into rivers and lakes and
+falls over cliffs; clouds drift and shade the land. Shift + click to stand
+a traveller, a walker or the photo's own person in the scene.
+
+**Fly and export.**
+
+- Space flies the camera on a random tour, or along keyframes you set with K
+- File > Export (Ctrl+E) renders the view at any size to PNG, TIFF or JPEG,
+  tiled, smoothed, with progress and Cancel
+- Flights export as 16:9 H.264 video (720p, 1080p or 4K) through ffmpeg, or
+  as frames
+- Save your work as a `.benoit` folder (the view and a copy of the photo)
+
+**The maths** (F9) explains each family in plain language: the rule, what
+the colours mean, how a photo is woven in, and why nature needs fractals.
 
 ## Build
 
-Fedora: `sudo dnf install gtkmm4.0-devel spdlog-devel libepoxy-devel cmake gcc-c++ ninja-build`
+Fedora:
+
+```bash
+sudo dnf install gtkmm4.0-devel spdlog-devel libepoxy-devel cmake gcc-c++ ninja-build
+```
+
+Debian / Ubuntu:
+
+```bash
+sudo apt install libgtkmm-4.0-dev libspdlog-dev libepoxy-dev cmake g++ ninja-build
+```
+
+Then:
 
 ```bash
 ./build.sh                  # build/benoit and build/benoit_selftest
@@ -48,16 +69,33 @@ Fedora: `sudo dnf install gtkmm4.0-devel spdlog-devel libepoxy-devel cmake gcc-c
 ./build/benoit
 ```
 
+Video export needs `ffmpeg` at run time.
+
 ## Install
 
 ```bash
-./install.sh                # ~/.local, no sudo
-./install.sh --system       # /usr/local (sudo)
+./install.sh                # into ~/.local, no sudo
+./install.sh --system       # into /usr/local (sudo)
 ./install.sh --prefix DIR   # anywhere; --build builds first
 ./uninstall.sh              # same options; removes exactly what was installed
-./uninstall.sh --purge      # also settings / recents / cache, never your work
+./uninstall.sh --purge      # also settings, recents and cache, never your work
 ```
 
-## License
+## Under the hood
 
-MIT -- see LICENSE.
+- `include/core/` is GTK-free and checked by `benoit_selftest`.
+- `GpuView` runs the escape-time loop in a fragment shader; the threaded CPU
+  renderer (`core/Render`) is the reference it is checked against and takes
+  over past fp32 precision or when there is no GL.
+- `core/Pifs` is a partitioned IFS (Jacquin's fractal image compression);
+  decoding converges from any start by Banach's fixed-point theorem.
+- `core/Collage` finds the photo's subject (border median + Otsu threshold)
+  and covers it with shrunken copies by quadtree, per the collage theorem.
+- `core/Flight` follows van Wijk and Nuij's smooth zoom-and-pan path between
+  keyframes.
+- `core/Land` builds terrain from fBm and ridged multifractal noise, with
+  droplet erosion for rivers and gullies.
+
+## Licence
+
+MIT. See `LICENSE`.
