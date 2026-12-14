@@ -173,7 +173,14 @@ const char* kSpace =
     "pitch, is <i>Twist</i>. The old stars sit in the yellow bulge at the centre.\n\n"
     "<b>The Milky Way</b> is our own galaxy seen from inside its disc: a band of the "
     "light of billions of stars too faint to see one by one, split by the Great Rift, "
-    "dust between us and the centre. The faint smudges beyond it are other galaxies.\n\n";
+    "dust between us and the centre. The faint smudges beyond it are other galaxies.\n\n"
+    "<b>Planets.</b> A planet's surface is fractal noise too, but in three dimensions, "
+    "read on the sphere, so continents and storms wrap round it without a seam. "
+    "Light falls as the cosine of the angle to the sun (Lambert's law), which gives "
+    "the soft terminator between day and night; water and ice add a glint where "
+    "the sun reflects towards you. Air scatters blue light most (Rayleigh), so an "
+    "ocean world wears a blue rim, brightest on the sunward side. Rings are a thin "
+    "disc of ice seen at a tilt: the near half crosses in front of the planet.\n\n";
 
 const char* kLand =
     "<b>Landscape: fractal terrain</b>\n"

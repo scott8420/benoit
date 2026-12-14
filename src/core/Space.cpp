@@ -22,6 +22,22 @@ bool space_kind_from_name(std::string_view s, SpaceKind& out) {
         if (s == space_kind_name(k)) { out = k; return true; }
     return false;
 }
+std::string_view planet_kind_name(PlanetKind k) {
+    switch (k) {
+    case PlanetKind::None:  return "None";
+    case PlanetKind::Rocky: return "Rocky";
+    case PlanetKind::Ocean: return "Ocean";
+    case PlanetKind::Ice:   return "Ice";
+    case PlanetKind::Gas:   return "Gas giant";
+    }
+    return "None";
+}
+bool planet_kind_from_name(std::string_view s, PlanetKind& out) {
+    for (PlanetKind k : {PlanetKind::None, PlanetKind::Rocky, PlanetKind::Ocean, PlanetKind::Ice, PlanetKind::Gas})
+        if (s == planet_kind_name(k)) { out = k; return true; }
+    return false;
+}
+
 std::string_view space_colours_name(SpaceColours c) {
     switch (c) {
     case SpaceColours::Natural: return "Natural";
@@ -598,6 +614,248 @@ C3 far_galaxies(const Ctx& c, double x, double y) {
     return out;
 }
 
+
+// ── s019: planets ──────────────────────────────────────────────────────────
+// 3D gradient noise (the 12 edge directions of a cube), for surfaces on a sphere.
+double noise3(double x, double y, double z, std::uint32_t seed) {
+    static constexpr double G[16][3] = {{1, 1, 0}, {-1, 1, 0}, {1, -1, 0}, {-1, -1, 0}, {1, 0, 1}, {-1, 0, 1},
+                                        {1, 0, -1}, {-1, 0, -1}, {0, 1, 1}, {0, -1, 1}, {0, 1, -1}, {0, -1, -1},
+                                        {1, 1, 0}, {-1, 1, 0}, {0, -1, 1}, {0, -1, -1}};
+    const double fx = std::floor(x), fy = std::floor(y), fz = std::floor(z);
+    const auto ix = static_cast<std::int64_t>(fx), iy = static_cast<std::int64_t>(fy), iz = static_cast<std::int64_t>(fz);
+    const double dx = x - fx, dy = y - fy, dz = z - fz;
+    const auto fade = [](double t) { return t * t * t * (t * (t * 6 - 15) + 10); };
+    const double ux = fade(dx), uy = fade(dy), uz = fade(dz);
+    const auto g = [&](int i, int j, int k) {
+        const std::uint32_t h = hash2(ix + i, iy + j, seed ^ (static_cast<std::uint32_t>(iz + k) * 0x9E3779B9u)) >> 28;
+        return G[h][0] * (dx - i) + G[h][1] * (dy - j) + G[h][2] * (dz - k);
+    };
+    const auto lerp = [](double a, double b, double t) { return a + (b - a) * t; };
+    const double x00 = lerp(g(0, 0, 0), g(1, 0, 0), ux), x10 = lerp(g(0, 1, 0), g(1, 1, 0), ux);
+    const double x01 = lerp(g(0, 0, 1), g(1, 0, 1), ux), x11 = lerp(g(0, 1, 1), g(1, 1, 1), ux);
+    return lerp(lerp(x00, x10, uy), lerp(x01, x11, uy), uz);
+}
+double fbm3(double x, double y, double z, double octaves, std::uint32_t seed, double gain = 0.5) {
+    double sum = 0, amp = 1, norm = 0;
+    const int whole = static_cast<int>(std::ceil(octaves));
+    for (int k = 0; k < whole; ++k) {
+        const double w = std::min(1.0, octaves - k);
+        sum += w * amp * noise3(x, y, z, seed + 131u * static_cast<std::uint32_t>(k));
+        norm += amp;
+        amp *= gain;
+        x = 2.03 * x + 3.1; y = 2.03 * y - 1.7; z = 2.03 * z + 5.3;
+    }
+    return norm > 0 ? sum / norm * 1.6 : 0;
+}
+
+struct Sun { double x, y, z; };
+Sun sun_of(const Space& s) {
+    const double a = s.sun * kPi / 180.0;
+    const double k = 0.94;   // mostly from the side, a little from in front: a crescent and a lit face
+    return {k * std::cos(a), k * std::sin(a), std::sqrt(1 - k * k)};
+}
+
+// The surface colour of the planet at unit normal n (the view's frame,
+// z towards the eye), before light. `oct`: octaves for the surface.
+C3 surface(const Space& s, PlanetKind kind, double nx, double ny, double nz, double oct, std::uint32_t sd, double& spec) {
+    spec = 0;
+    // The planet's own frame: tilted 20 degrees, so bands and caps lean.
+    const double ct = 0.94, st = 0.342;
+    const double px = ct * nx - st * ny, py = st * nx + ct * ny, pz = nz;
+    switch (kind) {
+    case PlanetKind::Gas: {
+        const double turb = fbm3(px * 3, py * 3, pz * 3, oct, sd + 1, 0.55);
+        const double lat = py + 0.06 * turb + 0.02 * fbm3(px * 12, py * 30, pz * 12, oct, sd + 2, 0.6);
+        const double band = 0.5 + 0.5 * std::sin(lat * 15.0 + 2.0 * std::sin(lat * 4.0 + sd % 7));
+        const double fine = 0.5 + 0.5 * std::sin(lat * 47.0 + 3 * turb);
+        C3 cream{0.92, 0.84, 0.68}, tan{0.72, 0.5, 0.32}, rust{0.6, 0.32, 0.2};
+        C3 c = cream * band + tan * (1 - band);
+        c = c * (0.85 + 0.15 * fine);
+        // A great storm: an oval, swirled.
+        const double sx = px - 0.35, sy = (py + 0.28) * 2.2;
+        const double so = std::exp(-(sx * sx + sy * sy) / 0.012);
+        c = c * (1 - 0.8 * so) + rust * (0.8 * so);
+        return c;
+    }
+    case PlanetKind::Ice: {
+        const double h = fbm3(px * 2, py * 2, pz * 2, oct, sd + 3, 0.55);
+        double crack = 1.0 - std::fabs(fbm3(px * 5 + 9, py * 5, pz * 5, oct, sd + 4, 0.6));
+        crack = std::pow(std::max(crack, 0.0), 14.0);
+        C3 c = C3{0.86, 0.9, 0.95} * (0.85 + 0.15 * h) + C3{0.55, 0.7, 0.85} * (0.2 * (1 - h));
+        c = c * (1 - 0.55 * crack) + C3{0.6, 0.35, 0.25} * (0.35 * crack);
+        spec = 0.15;
+        return c;
+    }
+    case PlanetKind::Ocean:
+    case PlanetKind::Rocky:
+    default: {
+        const double h = fbm3(px * 1.6, py * 1.6, pz * 1.6, oct, sd + 5, 0.55);
+        const double lat = std::fabs(py);
+        if (kind == PlanetKind::Ocean) {
+            const double sea = 0.05;
+            if (h < sea) {
+                spec = 0.6;
+                const double depth = std::clamp((sea - h) * 3, 0.0, 1.0);
+                C3 c = C3{0.05, 0.22, 0.42} * (1 - depth) + C3{0.01, 0.06, 0.2} * depth;
+                if (lat > 0.82) c = C3{0.85, 0.9, 0.95};   // sea ice
+                return c;
+            }
+            const double up = std::clamp((h - sea) * 2.5, 0.0, 1.0);
+            const double dry = smoothstep(0.35, 0.75, 0.5 + 0.5 * fbm3(px * 3, py * 3, pz * 3, oct, sd + 6, 0.6) + 0.5 * (0.35 - lat));
+            C3 green{0.07, 0.2, 0.05}, desert{0.55, 0.42, 0.24}, rock{0.3, 0.26, 0.22};
+            C3 c = green * (1 - dry) + desert * dry;
+            c = c * (1 - 0.7 * up) + rock * (0.7 * up);
+            const double cap = smoothstep(0.76, 0.82, lat + 0.1 * h) + smoothstep(0.8, 0.95, up);
+            return c * (1 - std::min(cap, 1.0)) + C3{0.9, 0.92, 0.95} * std::min(cap, 1.0);   // caps and peaks
+        }
+        // Rocky: a dusty desert world, dark basalt plains, frost at the poles.
+        const double d = 0.5 + 0.5 * fbm3(px * 5, py * 5, pz * 5, oct, sd + 7, 0.62);
+        const double basalt = smoothstep(0.0, 0.25, fbm3(px * 1.3 + 4, py * 1.3, pz * 1.3, oct, sd + 8, 0.55));
+        C3 c = C3{0.66, 0.38, 0.22} * (0.75 + 0.5 * h) * (0.7 + 0.45 * d);
+        c = c * (1 - 0.55 * basalt) + C3{0.25, 0.17, 0.13} * (0.55 * basalt);
+        const double cap = smoothstep(0.84, 0.9, lat + 0.05 * h);
+        return c * (1 - cap) + C3{0.92, 0.9, 0.88} * cap;
+    }
+    }
+}
+
+C3 atmos_colour(PlanetKind k) {
+    switch (k) {
+    case PlanetKind::Ocean: return {0.35, 0.6, 1.0};
+    case PlanetKind::Rocky: return {0.9, 0.6, 0.45};
+    case PlanetKind::Ice:   return {0.55, 0.85, 1.0};
+    case PlanetKind::Gas:   return {0.85, 0.78, 0.65};
+    default:                return {0.5, 0.6, 1.0};
+    }
+}
+
+// One lit sphere (the planet or its moon): its colour, or false if (x, y)
+// is off it. r: radius; the rim of atmosphere is handled by the caller.
+bool sphere(const Ctx& c, PlanetKind kind, double cx, double cy, double r, double x, double y, std::uint32_t sd,
+            C3& out, double& nz_out) {
+    const double dx = (x - cx) / r, dy = (y - cy) / r;
+    const double d2 = dx * dx + dy * dy;
+    if (d2 >= 1.0) return false;
+    const double nz = std::sqrt(1.0 - d2);
+    nz_out = nz;
+    const Space& s = *c.s;
+    const double oct = std::clamp(std::log2(r / (2.0 * c.px)) - 1.0, 1.0, 18.0);
+    double spec = 0;
+    C3 base = surface(s, kind, dx, dy, nz, oct, sd, spec);
+    // Zoomed in close (the planet many windows across), the scales near the
+    // window's size get their contrast back, as the nebula's do.
+    const double kz = std::log2(2.0 * r / std::max(c.v->span, 1e-15)) - 1.0;
+    if (kz > 0) {
+        const double f = 2.0 * std::exp2(kz);
+        const double w = smoothstep(0.0, 2.0, kz);
+        base = base * std::exp(w * 0.45 * fbm3(dx * f, dy * f, nz * f, std::max(1.0, std::min(oct - kz, 6.0)), sd + 40, 0.6));
+    }
+    const Sun L = sun_of(s);
+    const double ndl = dx * L.x + dy * L.y + nz * L.z;
+    const double lit = smoothstep(-0.08, 0.25, ndl) * std::max(ndl, 0.0) + 0.35 * smoothstep(-0.08, 0.1, ndl) * 0.1;
+    out = base * (2.2 * lit) + base * 0.004;
+    // The sun's glint on water and ice: the half vector between it and the eye.
+    if (spec > 0) {
+        double hx = L.x, hy = L.y, hz = L.z + 1;
+        const double hl = std::sqrt(hx * hx + hy * hy + hz * hz);
+        hx /= hl; hy /= hl; hz /= hl;
+        const double nh = std::max(0.0, dx * hx + dy * hy + nz * hz);
+        out += C3{1.0, 0.95, 0.85} * (spec * 1.5 * std::pow(nh, 60.0) * smoothstep(0.0, 0.2, ndl));
+    }
+    // Clouds over an ocean world.
+    if (kind == PlanetKind::Ocean) {
+        const double ct = 0.94, st = 0.342;
+        const double px = ct * dx - st * dy, py = st * dx + ct * dy;
+        const double w = 0.15 * fbm3(px * 2, py * 2, nz * 2, 3, sd + 20);
+        const double cl = smoothstep(0.05, 0.45, fbm3(px * 3 + w, py * 6 + w, nz * 3, oct, sd + 21, 0.55));
+        out = out * (1 - 0.85 * cl) + C3{0.95, 0.96, 1.0} * (2.2 * lit * cl);
+    }
+    // Atmosphere seen through the limb: a haze that thickens towards the edge.
+    if (kind != PlanetKind::None && s.atmos > 0) {
+        const double limb = std::pow(1.0 - nz, 2.0) * s.atmos;
+        out = out * (1 - 0.5 * limb) + atmos_colour(kind) * (1.6 * limb * smoothstep(-0.2, 0.4, ndl));
+    }
+    return true;
+}
+
+// The rings: a tilted disc round the planet. Returns their light and how
+// much they cover (0 .. 1) at (x, y); `front`: whether they pass in front of
+// the planet there.
+C3 rings_at(const Ctx& c, double x, double y, double& cover, bool& front) {
+    cover = 0;
+    front = false;
+    const Space& s = *c.s;
+    if (s.rings <= 0) return {};
+    const double r = s.planet_r;
+    const double tilt = 0.28;   // the ring plane seen at about 16 degrees
+    const double u = (x - s.planet_x) / r, v = (y - s.planet_y) / r;
+    // The ring plane leans with the planet's 20-degree tilt.
+    const double ct = 0.94, st = 0.342;
+    const double ru = ct * u + st * v, rv = (-st * u + ct * v) / tilt;
+    const double rr = std::hypot(ru, rv);
+    const double inner = 1.35, outer = 1.35 + 1.25 * s.rings;
+    if (rr < inner || rr > outer) return {};
+    front = rv < 0;   // the near half is below the planet's centre on screen
+    const double t = (rr - inner) / (outer - inner);
+    const std::uint32_t sd = s.seed * 977u + 7u;
+    double dens = 0.55 + 0.45 * (0.5 + 0.5 * noise(rr * 9.0, 0.5, sd)) + 0.25 * noise(rr * 37.0, 1.5, sd + 1);
+    dens *= smoothstep(0.0, 0.04, t) * smoothstep(1.0, 0.92, t);
+    if (std::fabs(t - 0.62) < 0.025) dens *= 0.1;   // a gap, like Cassini's
+    // The planet's shadow across the rings, away from the sun.
+    const Sun L = sun_of(s);
+    // (In 3D: the ring point, its depth from the plane's tilt; in shadow if it
+    // is behind the planet from the sun and within its radius of the axis.)
+    const double z = -rv * std::sqrt(1.0 - tilt * tilt);
+    const double pl = u * L.x + v * L.y + z * L.z;
+    const double ax = u - pl * L.x, ay = v - pl * L.y, az = z - pl * L.z;
+    const double off = std::sqrt(ax * ax + ay * ay + az * az);
+    const double shadow = pl < 0 ? 0.15 + 0.85 * smoothstep(0.97, 1.03, off) : 1.0;
+    cover = std::clamp(dens, 0.0, 1.0) * 0.92;
+    return C3{0.86, 0.8, 0.68} * (1.3 * shadow);
+}
+
+// The planet, its moon and rings over the sky's light `sky`.
+C3 planet_over(const Ctx& c, double x, double y, C3 sky) {
+    const Space& s = *c.s;
+    if (s.planet == PlanetKind::None) return sky;
+    const std::uint32_t sd = s.seed * 2654435761u + 19u;
+    const double r = s.planet_r;
+    // The moon, behind the planet's rings and beside it.
+    {
+        const double a = 0.6 + unit(hash2(s.seed, 4, 99u)) * 1.2;
+        const double mx = s.planet_x + 2.7 * r * std::cos(a + 1.9), my = s.planet_y + 2.7 * r * std::sin(a + 1.9);
+        C3 mc;
+        double nz;
+        if (s.moon && sphere(c, PlanetKind::Rocky, mx, my, 0.27 * r, x, y, sd + 500, mc, nz)) {
+            const double grey = 0.2126 * mc.r + 0.7152 * mc.g + 0.0722 * mc.b;
+            sky = C3{1, 1, 1} * grey * 0.9 + mc * 0.1;
+        }
+    }
+    double cover = 0;
+    bool front = false;
+    const C3 ring = rings_at(c, x, y, cover, front);
+    C3 out = sky;
+    C3 pc;
+    double nz = 0;
+    const bool on = sphere(c, s.planet, s.planet_x, s.planet_y, r, x, y, sd, pc, nz);
+    if (on) out = pc;
+    else if (s.atmos > 0) {
+        // The rim outside the disc: scattered sunlight, brightest sunward.
+        const double dx = (x - s.planet_x) / r, dy = (y - s.planet_y) / r;
+        const double d = std::sqrt(dx * dx + dy * dy);
+        const double hgt = d - 1.0;
+        const double scale = 0.012 + 0.05 * s.atmos;
+        if (hgt < 8 * scale) {
+            const Sun L = sun_of(s);
+            const double toward = (dx * L.x + dy * L.y) / std::max(d, 1e-9);
+            const double glow = std::exp(-hgt / scale) * s.atmos * smoothstep(-0.5, 0.6, toward);
+            out += atmos_colour(s.planet) * (0.9 * glow);
+        }
+    }
+    if (cover > 0 && (front || !on)) out = out * (1 - cover) + ring * cover;
+    return out;
+}
+
 C3 light_at(const Ctx& c, double x, double y) {
     const SpaceKind kind = c.s->kind;
     const Gas g = kind == SpaceKind::Galaxy ? galaxy_at(c, x, y) : kind == SpaceKind::Starfield ? band_at(c, x, y) : gas_at(c, x, y);
@@ -609,6 +867,7 @@ C3 light_at(const Ctx& c, double x, double y) {
     if (c.v->space.colours == SpaceColours::Palette) col = C3{1, 1, 1} * (0.3 * col.r + 0.5 * col.g + 0.2 * col.b);
     col += stars_at(c, x, y, g.tau, c.s->spikes);
     if (kind == SpaceKind::Nebula) col += core_light(c, x, y, g.tau, c.s->spikes);
+    col = planet_over(c, x, y, col);   // s019
     if (c.v->space.colours == SpaceColours::Mono) col = C3{1, 1, 1} * (0.2126 * col.r + 0.7152 * col.g + 0.0722 * col.b);
     return col;
 }

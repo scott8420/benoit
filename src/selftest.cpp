@@ -1920,6 +1920,82 @@ int main() {
     }
 
     {
+        std::cout << "\n-- s019: planets --\n";
+        using core::PlanetKind;
+        core::View v = core::home_of(core::View{}, core::Family::Space);
+        v.space.stars = 0; v.space.spikes = false;
+        v.space.planet = PlanetKind::Rocky;
+        v.space.planet_x = 0.5; v.space.planet_y = 0.2; v.space.planet_r = 0.4;
+        v.space.sun = 0;   // the sun to the right
+        v.space.atmos = 0;
+        const double px = v.span / 300;
+        const auto lum = [](const core::Light& l) { return 0.2126 * l.r + 0.7152 * l.g + 0.0722 * l.b; };
+        check("planet: named and found by name", [] {
+            PlanetKind k = PlanetKind::None;
+            return core::planet_kind_from_name("Gas giant", k) && k == PlanetKind::Gas && core::planet_kind_name(PlanetKind::Ocean) == "Ocean";
+        }());
+        const double day = lum(core::space_light(v, 0.5 + 0.3, 0.2, px)), night = lum(core::space_light(v, 0.5 - 0.3, 0.2, px));
+        check("planet: lit on the sun's side, dark on the other", day > 20 * night + 1e-4);
+        core::View none = v; none.space.planet = PlanetKind::None;
+        // The nebula's bright heart, hidden by the planet's night side.
+        core::View cover = v; cover.space.planet_x = 0; cover.space.planet_y = 0; cover.space.sun = 180;
+        core::CoreStar cs[core::kCoreStars];
+        core::core_stars(v.space, cs);
+        check("planet: it hides the sky behind it",
+              lum(core::space_light(cover, cs[0].x + 0.1, cs[0].y, px)) < 0.2 * lum(core::space_light(none, cs[0].x + 0.1, cs[0].y, px)));
+        check("planet: off the planet the sky is as before",
+              core::space_sample(v, -1.2, -1.0, px) == core::space_sample(none, -1.2, -1.0, px));
+        core::View air = v; air.space.atmos = 1; air.space.planet = PlanetKind::Ocean;
+        core::View bare = air; bare.space.atmos = 0;
+        const double rim_x = 0.5 + 0.4 * 1.03;   // just off the sunward limb
+        check("planet: an atmosphere glows past the sunward limb",
+              lum(core::space_light(air, rim_x, 0.2, px)) > lum(core::space_light(bare, rim_x, 0.2, px)) + 0.01);
+        const core::Light ol = core::space_light(air, 0.5 + 0.38, 0.2, px);
+        check("planet: an ocean world's rim is blue", ol.b > ol.r);
+        core::View ringed = v; ringed.space.planet = PlanetKind::Gas; ringed.space.rings = 0.8;
+        core::View plain = ringed; plain.space.rings = 0;
+        // Out along the rings' long axis, beside the planet, the rings show.
+        const double ct = 0.94, st = 0.342, rx = 0.5 + 0.4 * 1.8 * ct, ry = 0.2 + 0.4 * 1.8 * st;
+        check("planet: rings show beside the planet",
+              lum(core::space_light(ringed, rx, ry, px)) > lum(core::space_light(plain, rx, ry, px)) + 0.05);
+        // A moon.
+        core::View m = v; m.space.moon = true;
+        int moon_px = 0;
+        for (int j = 0; j < 60; ++j)
+            for (int i = 0; i < 60; ++i) {
+                const double x = 0.5 + (i - 30) * 0.04, y = 0.2 + (j - 30) * 0.04;
+                moon_px += !(core::space_sample(m, x, y, px) == core::space_sample(v, x, y, px));
+            }
+        check("planet: a moon appears beside it", moon_px > 3);
+        // Detail on zoom: the surface keeps its structure 100x in.
+        core::View z = v; z.span = 0.004; z.cx = 0.5 + 0.2; z.cy = 0.2;
+        double s1 = 0, s2 = 0;
+        for (int j = 0; j < 20; ++j)
+            for (int i = 0; i < 20; ++i) {
+                const double l = lum(core::space_light(z, z.cx + 0.0002 * (i - 10), z.cy + 0.0002 * (j - 10), z.span / 300));
+                s1 += l; s2 += l * l;
+            }
+        const double mean = s1 / 400, sd = std::sqrt(std::max(0.0, s2 / 400 - mean * mean));
+        check("planet: zoomed in x750, the ground still has detail", sd > 0.03 * mean);
+        // The verbs.
+        core::Document d;
+        core::DocJournal j(d);
+        d.set_door([&] { return j.open(); });
+        { core::Document::Loading ld(d); d.put(core::Document::kView, none); }
+        check("planet verb: Put it here brings a rocky planet to the view",
+              core::doc::space_planet_here(j, d) && d.view().space.planet == PlanetKind::Rocky &&
+              d.view().space.planet_x == d.view().cx && std::fabs(d.view().space.planet_r - 0.3 * d.view().span) < 1e-12);
+        check("planet verb: a gas giant", core::doc::space_planet(j, d, PlanetKind::Gas) && d.view().space.planet == PlanetKind::Gas);
+        check("planet verb: size, clamped", core::doc::space_set(j, d, "planet_size", 50) && d.view().space.planet_r == core::kMaxPlanet);
+        check("planet verb: the sun wraps", core::doc::space_set(j, d, "sun", 370) && std::fabs(d.view().space.sun - 10) < 1e-9);
+        check("planet verb: a moon", core::doc::space_moon(j, d, true) && d.view().space.moon);
+        core::View sv = d.view();
+        sv.space.rings = 0.7; sv.space.atmos = 0.2; sv.space.planet_x = -0.3; sv.space.planet_y = 0.9; sv.space.planet_r = 0.01;
+        const auto back = core::decode_view(core::encode_view(sv));
+        check("bundle: the planet round-trips", back && back->space == sv.space);
+    }
+
+    {
         std::cout << "\n-- s005: the .benoit bundle --\n";
         namespace fs = std::filesystem;
         using core::View;

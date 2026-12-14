@@ -6,6 +6,8 @@
 //   * New scene draws another from the same recipe (seed).
 //   * The gas: how much, how stirred; the dust lanes; the field stars.
 //   * The light: the young stars' brightness, the exposure (glow).
+//   * s019: a planet in front (rocky, ocean, ice, gas giant): size, sun,
+//     atmosphere, rings, a moon, and Put it here.
 //   * Colours: a scheme (Natural, Hubble, Ember, Ice, Rose, Emerald, Mono,
 //     the palette, or Custom with a colour per gas); star spikes on / off.
 // Every control is a core::doc verb (the one door), so each change is a step.
@@ -40,6 +42,7 @@ private:
         double scale_by;
         const char* labels[3];
         const char* tips[3];
+        bool planet = false;   // s019: only while there is a planet
     };
     core::Document&   m_doc;
     core::DocJournal& m_journal;
@@ -48,6 +51,10 @@ private:
     widgets::Box      m_kinds;
     widgets::Label    m_title;
     widgets::Button   m_new;
+    widgets::DropDown m_planet;        // s019
+    widgets::Box      m_planet_row;
+    Gtk::Switch       m_moon;
+    widgets::Button   m_here;
     widgets::DropDown m_scheme;
     widgets::Box      m_custom;
     Glib::RefPtr<Gtk::ColorDialog> m_dialog;

@@ -239,6 +239,12 @@ bool space_set(DocJournal& j, Document& d, const std::string& name, double value
 bool space_colours(DocJournal& j, Document& d, SpaceColours c);
 // s018: nebula, galaxy or starfield (one step; each keeps its own settings).
 bool space_kind(DocJournal& j, Document& d, SpaceKind k);
+// s019: the planet -- its kind (None hides it), put where the view is
+// centred at a third of its height (and Rocky if there was none), a moon.
+// space_set also takes planet_size (its radius), sun (degrees), atmos, rings.
+bool space_planet(DocJournal& j, Document& d, PlanetKind k);
+bool space_planet_here(DocJournal& j, Document& d);
+bool space_moon(DocJournal& j, Document& d, bool on);
 bool space_spikes(DocJournal& j, Document& d, bool on);
 // A custom gas colour (which: 0 hydrogen, 1 oxygen, 2 sulphur); it turns the
 // Custom scheme on. Picks of one colour merge ("spacecustom<which>").

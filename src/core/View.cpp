@@ -359,6 +359,10 @@ bool space_set(DocJournal& j, Document& d, const std::string& name, double x) {
     const double u = std::clamp(x, 0.0, 1.0);
     std::string label;
     if (name == "arms")       { S.arms = static_cast<int>(std::lround(std::clamp(x, 2.0, 6.0))); label = "Arms"; }   // s018
+    else if (name == "planet_size") { S.planet_r = std::clamp(x, kMinPlanet, kMaxPlanet); label = "Planet size"; }   // s019
+    else if (name == "sun")   { S.sun = std::fmod(std::fmod(x, 360.0) + 360.0, 360.0); label = "Sun"; }
+    else if (name == "atmos") { S.atmos = u; label = "Atmosphere"; }
+    else if (name == "rings") { S.rings = u; label = "Rings"; }
     else if (name == "turn")  { S.turn = std::fmod(std::fmod(x, 360.0) + 360.0, 360.0); label = "Turn"; }
     else if (name == "twist") { S.twist = u; label = "Twist"; }
     else if (name == "tilt")  { S.tilt = u; label = "Tilt"; }
@@ -375,6 +379,24 @@ bool space_kind(DocJournal& j, Document& d, SpaceKind k) {
     View v = d.view();
     v.space.kind = k;
     return write(j, d, std::string(space_kind_name(k)), v);
+}
+bool space_planet(DocJournal& j, Document& d, PlanetKind k) {
+    View v = d.view();
+    v.space.planet = k;
+    return write(j, d, k == PlanetKind::None ? std::string("No planet") : std::string(planet_kind_name(k)) + " planet", v);
+}
+bool space_planet_here(DocJournal& j, Document& d) {
+    View v = d.view();
+    v.space.planet_x = v.cx;
+    v.space.planet_y = v.cy;
+    v.space.planet_r = std::clamp(0.3 * v.span, kMinPlanet, kMaxPlanet);
+    if (v.space.planet == PlanetKind::None) v.space.planet = PlanetKind::Rocky;
+    return write(j, d, "Planet here", v);
+}
+bool space_moon(DocJournal& j, Document& d, bool on) {
+    View v = d.view();
+    v.space.moon = on;
+    return write(j, d, on ? "A moon" : "No moon", v);
 }
 bool space_colours(DocJournal& j, Document& d, SpaceColours c) {
     View v = d.view();
@@ -672,6 +694,9 @@ const std::vector<Verb>& verbs() {
         {"space_spikes",   [](DocJournal& j, Document& d) { space_spikes(j, d, false); }},
         {"space_kind",     [](DocJournal& j, Document& d) { space_kind(j, d, SpaceKind::Galaxy); }},
         {"space_arms",     [](DocJournal& j, Document& d) { space_set(j, d, "arms", 4); space_set(j, d, "tilt", 0.6); }},
+        {"space_planet",   [](DocJournal& j, Document& d) { space_planet(j, d, PlanetKind::Gas); space_set(j, d, "rings", 0.5); }},
+        {"space_planet_here", [](DocJournal& j, Document& d) { zoom_at(j, d, 300, 200, W, H, 3.0); space_planet_here(j, d); }},
+        {"space_moon",     [](DocJournal& j, Document& d) { space_moon(j, d, true); }},
         {"space_custom",   [](DocJournal& j, Document& d) { space_custom(j, d, 1, Rgb{10, 200, 90}); }},
         {"home",           [](DocJournal& j, Document& d) { zoom_at(j, d, 0, 0, W, H, 4.0); home(j, d); }},
     };

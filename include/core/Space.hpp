@@ -41,6 +41,15 @@
 // band of unresolved starlight split by dark dust, the stars thickening
 // towards it, and far galaxies as faint smudges.
 //
+// ── s019: planets ──────────────────────────────────────────────────────────
+// A sphere in front of the sky, lit from one side by a sun off the picture:
+// its surface is 3D fractal noise on the sphere (continents and seas, ice
+// cracks, or a gas giant's bands stirred into storms), its atmosphere a
+// rim of scattered light that is brightest towards the sun, its rings a
+// tilted disc of bands that passes in front below and behind above, and a
+// small moon beside it. It hides the sky behind it. Zoom in and the surface
+// keeps its detail.
+//
 // ── the camera ─────────────────────────────────────────────────────────────
 // The plane's: (cx, cy) the centre, span the height of the window -- so pan,
 // zoom, box zoom, tiled export and flights all work as for the Mandelbrot.
@@ -61,6 +70,12 @@ struct View;
 enum class SpaceKind { Nebula, Galaxy, Starfield };
 std::string_view space_kind_name(SpaceKind k);
 bool space_kind_from_name(std::string_view s, SpaceKind& out);
+
+// s019 -- a planet in front of the sky (any kind), or none.
+enum class PlanetKind { None, Rocky, Ocean, Ice, Gas };
+std::string_view planet_kind_name(PlanetKind k);
+bool planet_kind_from_name(std::string_view s, PlanetKind& out);
+inline constexpr double kMinPlanet = 1e-9, kMaxPlanet = 2.0;   // its radius, plane units
 
 enum class SpaceColours { Natural, Hubble, Palette, Ember, Ice, Rose, Emerald, Mono, Custom };
 // In the order the panel lists them.
@@ -87,6 +102,13 @@ struct Space {
     double twist = 0.5;    // 0 open arms .. 1 tightly wound
     double tilt  = 0.35;   // 0 face on .. 1 nearly edge on (78 degrees)
     double turn  = 30;     // degrees: how the galaxy (or the Milky Way's band) lies
+    // s019 -- the planet: where it is (plane units), how big, and its light.
+    PlanetKind planet = PlanetKind::None;
+    double planet_x = 0.85, planet_y = -0.5, planet_r = 0.4;
+    double sun   = 135;    // degrees: where its light comes from, on the screen (0 right, 90 up)
+    double atmos = 0.5;    // 0 airless .. 1 a thick, glowing atmosphere
+    double rings = 0;      // 0 none .. 1 broad
+    bool   moon  = false;
     // Custom colours: hydrogen-alpha, oxygen [O III], sulphur [S II]. Picking
     // one turns the Custom scheme on. They start as Natural's.
     Rgb    custom_ha{255, 41, 77}, custom_o3{26, 230, 204}, custom_s2{217, 13, 20};

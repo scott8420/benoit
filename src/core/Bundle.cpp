@@ -124,6 +124,9 @@ std::string encode_view(const View& v) {
     sp["spikes"] = v.space.spikes;
     sp["arms"] = v.space.arms;   sp["twist"] = v.space.twist;   // s018
     sp["tilt"] = v.space.tilt;   sp["turn"] = v.space.turn;
+    sp["planet"] = std::string(planet_kind_name(v.space.planet));   // s019
+    sp["planet_x"] = v.space.planet_x; sp["planet_y"] = v.space.planet_y; sp["planet_r"] = v.space.planet_r;
+    sp["sun"] = v.space.sun; sp["atmos"] = v.space.atmos; sp["rings"] = v.space.rings; sp["moon"] = v.space.moon;
     for (auto [name, c] : {std::pair<const char*, Rgb>{"custom_ha", v.space.custom_ha}, {"custom_o3", v.space.custom_o3},
                            {"custom_s2", v.space.custom_s2}})
         sp[name] = {c.r, c.g, c.b};
@@ -238,6 +241,15 @@ std::optional<View> decode_view(const std::string& text, std::string* error) {
         take(sp, "twist", S.twist); S.twist = std::clamp(S.twist, 0.0, 1.0);
         take(sp, "tilt", S.tilt);   S.tilt = std::clamp(S.tilt, 0.0, 1.0);
         take(sp, "turn", S.turn);   S.turn = std::fmod(std::fmod(S.turn, 360.0) + 360.0, 360.0);
+        std::string pk;   // s019
+        take(sp, "planet", pk);
+        planet_kind_from_name(pk, S.planet);
+        take(sp, "planet_x", S.planet_x); take(sp, "planet_y", S.planet_y);
+        take(sp, "planet_r", S.planet_r); S.planet_r = std::clamp(S.planet_r, kMinPlanet, kMaxPlanet);
+        take(sp, "sun", S.sun);           S.sun = std::fmod(std::fmod(S.sun, 360.0) + 360.0, 360.0);
+        take(sp, "atmos", S.atmos);       S.atmos = std::clamp(S.atmos, 0.0, 1.0);
+        take(sp, "rings", S.rings);       S.rings = std::clamp(S.rings, 0.0, 1.0);
+        take(sp, "moon", S.moon);
         for (auto [name, c] : {std::pair<const char*, Rgb*>{"custom_ha", &S.custom_ha}, {"custom_o3", &S.custom_o3},
                                {"custom_s2", &S.custom_s2}})
             if (sp.contains(name) && sp[name].is_array() && sp[name].size() == 3 && finite_num(sp[name][0]) &&
