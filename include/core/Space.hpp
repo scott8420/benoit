@@ -88,6 +88,7 @@ struct Planet {
     // s020: where the moon is, from the planet's centre in its radii; both 0
     // = its own spot from the seed (as before it could be dragged).
     double moon_dx = 0, moon_dy = 0;
+    double detail = 0.5;   // s020: 0 smooth, broad .. 1 many small, rough features
     bool   moon  = false;
     std::uint32_t seed = 1;   // its own surface
     bool operator==(const Planet&) const = default;

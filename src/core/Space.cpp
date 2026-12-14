@@ -665,15 +665,22 @@ Sun sun_of(const Space& s) {
 
 // The surface colour of the planet at unit normal n (the view's frame,
 // z towards the eye), before light. `oct`: octaves for the surface.
-C3 surface(PlanetKind kind, double nx, double ny, double nz, double oct, std::uint32_t sd, double& spec) {
+C3 surface(PlanetKind kind, double nx, double ny, double nz, double oct, std::uint32_t sd, double& spec, double detail = 0.5) {
     spec = 0;
+    // s020: Detail -- 0 smooth, broad features .. 1 many small, rough ones;
+    // 0.5 is the look before there was a control.
+    const double fq = std::pow(3.0, std::clamp(detail, 0.0, 1.0) - 0.5);
+    const double dg = 0.24 * (std::clamp(detail, 0.0, 1.0) - 0.5);
+    const auto F = [&](double x, double y, double z, double o, std::uint32_t k, double g) {
+        return fbm3(x * fq, y * fq, z * fq, o, k, g + dg);
+    };
     // The planet's own frame: tilted 20 degrees, so bands and caps lean.
     const double ct = 0.94, st = 0.342;
     const double px = ct * nx - st * ny, py = st * nx + ct * ny, pz = nz;
     switch (kind) {
     case PlanetKind::Gas: {
-        const double turb = fbm3(px * 3, py * 3, pz * 3, oct, sd + 1, 0.55);
-        const double lat = py + 0.06 * turb + 0.02 * fbm3(px * 12, py * 30, pz * 12, oct, sd + 2, 0.6);
+        const double turb = F(px * 3, py * 3, pz * 3, oct, sd + 1, 0.55);
+        const double lat = py + 0.06 * turb + 0.02 * F(px * 12, py * 30, pz * 12, oct, sd + 2, 0.6);
         const double band = 0.5 + 0.5 * std::sin(lat * 15.0 + 2.0 * std::sin(lat * 4.0 + sd % 7));
         const double fine = 0.5 + 0.5 * std::sin(lat * 47.0 + 3 * turb);
         C3 cream{0.92, 0.84, 0.68}, tan{0.72, 0.5, 0.32}, rust{0.6, 0.32, 0.2};
@@ -686,8 +693,8 @@ C3 surface(PlanetKind kind, double nx, double ny, double nz, double oct, std::ui
         return c;
     }
     case PlanetKind::Ice: {
-        const double h = fbm3(px * 2, py * 2, pz * 2, oct, sd + 3, 0.55);
-        double crack = 1.0 - std::fabs(fbm3(px * 5 + 9, py * 5, pz * 5, oct, sd + 4, 0.6));
+        const double h = F(px * 2, py * 2, pz * 2, oct, sd + 3, 0.55);
+        double crack = 1.0 - std::fabs(F(px * 5 + 9, py * 5, pz * 5, oct, sd + 4, 0.6));
         crack = std::pow(std::max(crack, 0.0), 14.0);
         C3 c = C3{0.86, 0.9, 0.95} * (0.85 + 0.15 * h) + C3{0.55, 0.7, 0.85} * (0.2 * (1 - h));
         c = c * (1 - 0.55 * crack) + C3{0.6, 0.35, 0.25} * (0.35 * crack);
@@ -697,7 +704,7 @@ C3 surface(PlanetKind kind, double nx, double ny, double nz, double oct, std::ui
     case PlanetKind::Ocean:
     case PlanetKind::Rocky:
     default: {
-        const double h = fbm3(px * 1.6, py * 1.6, pz * 1.6, oct, sd + 5, 0.55);
+        const double h = F(px * 1.6, py * 1.6, pz * 1.6, oct, sd + 5, 0.55);
         const double lat = std::fabs(py);
         if (kind == PlanetKind::Ocean) {
             const double sea = 0.05;
@@ -709,7 +716,7 @@ C3 surface(PlanetKind kind, double nx, double ny, double nz, double oct, std::ui
                 return c;
             }
             const double up = std::clamp((h - sea) * 2.5, 0.0, 1.0);
-            const double dry = smoothstep(0.35, 0.75, 0.5 + 0.5 * fbm3(px * 3, py * 3, pz * 3, oct, sd + 6, 0.6) + 0.5 * (0.35 - lat));
+            const double dry = smoothstep(0.35, 0.75, 0.5 + 0.5 * F(px * 3, py * 3, pz * 3, oct, sd + 6, 0.6) + 0.5 * (0.35 - lat));
             C3 green{0.07, 0.2, 0.05}, desert{0.55, 0.42, 0.24}, rock{0.3, 0.26, 0.22};
             C3 c = green * (1 - dry) + desert * dry;
             c = c * (1 - 0.7 * up) + rock * (0.7 * up);
@@ -717,8 +724,8 @@ C3 surface(PlanetKind kind, double nx, double ny, double nz, double oct, std::ui
             return c * (1 - std::min(cap, 1.0)) + C3{0.9, 0.92, 0.95} * std::min(cap, 1.0);   // caps and peaks
         }
         // Rocky: a dusty desert world, dark basalt plains, frost at the poles.
-        const double d = 0.5 + 0.5 * fbm3(px * 5, py * 5, pz * 5, oct, sd + 7, 0.62);
-        const double basalt = smoothstep(0.0, 0.25, fbm3(px * 1.3 + 4, py * 1.3, pz * 1.3, oct, sd + 8, 0.55));
+        const double d = 0.5 + 0.5 * F(px * 5, py * 5, pz * 5, oct, sd + 7, 0.62);
+        const double basalt = smoothstep(0.0, 0.25, F(px * 1.3 + 4, py * 1.3, pz * 1.3, oct, sd + 8, 0.55));
         C3 c = C3{0.66, 0.38, 0.22} * (0.75 + 0.5 * h) * (0.7 + 0.45 * d);
         c = c * (1 - 0.55 * basalt) + C3{0.25, 0.17, 0.13} * (0.55 * basalt);
         const double cap = smoothstep(0.84, 0.9, lat + 0.05 * h);
@@ -740,7 +747,7 @@ C3 atmos_colour(PlanetKind k) {
 // One lit sphere (the planet or its moon): its colour, or false if (x, y)
 // is off it. r: radius; the rim of atmosphere is handled by the caller.
 bool sphere(const Ctx& c, PlanetKind kind, double cx, double cy, double r, double atmos, double x, double y,
-            std::uint32_t sd, C3& out, double& nz_out) {
+            std::uint32_t sd, C3& out, double& nz_out, double detail = 0.5) {
     const double dx = (x - cx) / r, dy = (y - cy) / r;
     const double d2 = dx * dx + dy * dy;
     if (d2 >= 1.0) return false;
@@ -749,7 +756,7 @@ bool sphere(const Ctx& c, PlanetKind kind, double cx, double cy, double r, doubl
     const Space& s = *c.s;
     const double oct = std::clamp(std::log2(r / (2.0 * c.px)) - 1.0, 1.0, 18.0);
     double spec = 0;
-    C3 base = surface(kind, dx, dy, nz, oct, sd, spec);
+    C3 base = surface(kind, dx, dy, nz, oct, sd, spec, detail);
     // Zoomed in close (the planet many windows across), the scales near the
     // window's size get their contrast back, as the nebula's do.
     const double kz = std::log2(2.0 * r / std::max(c.v->span, 1e-15)) - 1.0;
@@ -847,7 +854,7 @@ C3 planet_over(const Ctx& c, const Planet& P, double x, double y, C3 sky) {
     C3 out = sky;
     C3 pc;
     double nz = 0;
-    const bool on = sphere(c, P.kind, P.x, P.y, r, P.atmos, x, y, sd, pc, nz);
+    const bool on = sphere(c, P.kind, P.x, P.y, r, P.atmos, x, y, sd, pc, nz, P.detail);
     if (on) out = pc;
     else if (P.atmos > 0) {
         // The rim outside the disc: scattered sunlight, brightest sunward.

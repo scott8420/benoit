@@ -423,6 +423,17 @@ bool planet_set(DocJournal& j, Document& d, std::size_t i, const std::string& na
     else if (name == "atmos") { P.atmos = std::clamp(x, 0.0, 1.0); label = "Atmosphere"; }
     else if (name == "rings") { P.rings = std::clamp(x, 0.0, 1.0); label = "Rings"; }
     else if (name == "ring_see") { P.ring_see = std::clamp(x, 0.0, 1.0); label = "Ring see-through"; }
+    else if (name == "detail") { P.detail = std::clamp(x, 0.0, 1.0); label = "Planet detail"; }
+    else if (name == "moon_angle" || name == "moon_dist") {   // s020: where the moon is, from the panel
+        double mx = 0, my = 0, mr = 0;
+        moon_spot(P, mx, my, mr);
+        double ang = std::atan2(my - P.y, mx - P.x), dist = std::hypot(mx - P.x, my - P.y) / P.r;
+        if (name == "moon_angle") { ang = x * std::numbers::pi / 180.0; label = "Moon angle"; }
+        else                      { dist = std::clamp(x, 1.3, 12.0); label = "Moon distance"; }
+        P.moon_dx = dist * std::cos(ang);
+        P.moon_dy = dist * std::sin(ang);
+        if (P.moon_dx == 0 && P.moon_dy == 0) P.moon_dx = 1e-9;   // (0,0) means the seed's spot
+    }
     else return false;
     return write(j, d, label, v, "planet" + std::to_string(i) + name);
 }

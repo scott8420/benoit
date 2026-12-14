@@ -2073,12 +2073,31 @@ int main() {
                   std::hypot(d.view().space.planets[1].moon_dx, d.view().space.planets[1].moon_dy) >= 1.3 - 1e-9);
             j.undo();
         }
+        {   // s020: detail, and the moon placed from the panel
+            core::View lo = v, hi = v; P0(lo).detail = 0; P0(hi).detail = 1;
+            int differ = 0;
+            for (int k = 0; k < 40; ++k) {
+                const double x = 0.5 + 0.3 * std::cos(k * 0.7) * 0.8, y = 0.2 + 0.3 * std::sin(k * 0.7) * 0.8;
+                differ += !(core::space_sample(lo, x, y, px) == core::space_sample(hi, x, y, px));
+            }
+            check("planet: Detail changes the ground", differ > 30);
+            check("planet verb: detail, clamped", core::doc::planet_set(j, d, 1, "detail", 3) && d.view().space.planets[1].detail == 1);
+            check("planet verb: moon angle and distance",
+                  core::doc::planet_set(j, d, 1, "moon_angle", 90) && core::doc::planet_set(j, d, 1, "moon_dist", 4) && [&] {
+                      const auto& Q = d.view().space.planets[1];
+                      double mx = 0, my = 0, mr = 0;
+                      core::moon_spot(Q, mx, my, mr);
+                      return std::fabs(mx - Q.x) < 1e-9 && std::fabs(my - (Q.y + 4 * Q.r)) < 1e-9;
+                  }());
+            check("planet verb: moon distance never inside", core::doc::planet_set(j, d, 1, "moon_dist", 0.2) &&
+                  std::fabs(std::hypot(d.view().space.planets[1].moon_dx, d.view().space.planets[1].moon_dy) - 1.3) < 1e-9);
+        }
         check("planet verb: Remove", core::doc::planet_remove(j, d, 0) && d.view().space.planets.size() == 1 &&
                                      d.view().space.planets[0].kind == PlanetKind::Gas);
         while (core::doc::planet_add(j, d) >= 0) {}
         check("planet verb: at most eight", d.view().space.planets.size() == core::kMaxPlanets);
         core::View sv = d.view();
-        sv.space.planets[0].rings = 0.7; sv.space.planets[0].ring_see = 0.85; sv.space.planets[0].moon_dx = -2.5; sv.space.planets[0].moon_dy = 1.25; sv.space.planets[0].atmos = 0.2; sv.space.planets[0].x = -0.3;
+        sv.space.planets[0].rings = 0.7; sv.space.planets[0].ring_see = 0.85; sv.space.planets[0].moon_dx = -2.5; sv.space.planets[0].moon_dy = 1.25; sv.space.planets[0].detail = 0.8; sv.space.planets[0].atmos = 0.2; sv.space.planets[0].x = -0.3;
         sv.space.planets[0].y = 0.9; sv.space.planets[0].r = 0.01;
         const auto back = core::decode_view(core::encode_view(sv));
         check("bundle: the planets round-trip", back && back->space == sv.space);

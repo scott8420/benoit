@@ -28,6 +28,14 @@ double field(const core::Space& S, int sel, const std::string& k) {
         if (k == "p.atmos") return P.atmos;
         if (k == "p.rings") return P.rings;
         if (k == "p.ring_see") return P.ring_see;
+        if (k == "p.detail") return P.detail;
+        if (k == "p.moon_angle" || k == "p.moon_dist") {
+            double mx = 0, my = 0, mr = 0;
+            core::moon_spot(P, mx, my, mr);
+            if (k == "p.moon_dist") return std::hypot(mx - P.x, my - P.y) / P.r;
+            const double a = std::atan2(my - P.y, mx - P.x) * 180.0 / 3.14159265358979323846;
+            return a < 0 ? a + 360 : a;
+        }
         return 0;
     }
     if (k == "gas") return S.gas;
@@ -222,6 +230,7 @@ SpacePanel::SpacePanel(core::Document& doc, core::DocJournal& journal)
         m_sliders.back().planet = true;
     };
     planet_slider("p.size", -4, 0.3, 0.01, 1, "Size", "How big the planet is; bigger ones are nearer and pass in front");
+    planet_slider("p.detail", 0, 100, 1, 100, "Detail", "Smooth with broad continents and bands, or rough with many small features");
     planet_slider("p.atmos", 0, 100, 1, 100, "Atmosphere", "Airless, or a glowing rim of air lit by the sun");
     planet_slider("p.rings", 0, 100, 1, 100, "Rings", "None, or broad rings with a gap");
     planet_slider("p.ring_see", 0, 100, 1, 100, "See-through", "Solid rings, or thin ones the planet and stars show through");
@@ -245,6 +254,9 @@ SpacePanel::SpacePanel(core::Document& doc, core::DocJournal& journal)
     });
     m_planet_row.append(m_here);
     m_planet_box.append(m_planet_row);
+    planet_slider("p.moon_angle", 0, 359, 1, 1, "Moon angle", "Where the moon sits round the planet: 0 right, 90 above, 180 left");
+    m_moon_i = m_sliders.size() - 1;
+    planet_slider("p.moon_dist", 1.3, 12, 0.05, 1, "Moon distance", "How far the moon is from the planet, in the planet's radii");
     m_body.append(m_planet_box);
     planet_slider("sun", 0, 359, 1, 1, "Sun", "Where the light on every planet comes from: 0 right, 90 above, 180 left");
 
@@ -368,6 +380,10 @@ void SpacePanel::refresh() {
         if (s.labels[k]) { s.label->set_text(s.labels[k]); s.scale->set_tooltip_text(s.tips[k]); }
     }
     if (any && ps[static_cast<std::size_t>(m_sel)].rings <= 0) m_sliders[m_ring_see_i].row->set_visible(false);
+    if (any && !ps[static_cast<std::size_t>(m_sel)].moon) {   // the moon's place shows only with a moon
+        m_sliders[m_moon_i].row->set_visible(false);
+        m_sliders[m_moon_i + 1].row->set_visible(false);
+    }
     static const char* hints[] = {
         "An emission nebula: young stars light a cloud of hydrogen, which glows red, and oxygen near them "
         "glows teal; dust in front makes the dark lanes. Drag to pan, scroll to zoom: the gas has detail "
