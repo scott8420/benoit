@@ -13,5 +13,11 @@
 <gresources>
   <gresource prefix="/io/github/scott8420/Benoit/icons/scalable/apps">
     <file preprocess="xml-stripblanks" alias="benoit-logo-symbolic.svg">icons/scalable/apps/benoit-logo-symbolic.svg</file>
+    <!-- s017: the colour app icon (the same file install.sh puts in the app grid). -->
+    <file preprocess="xml-stripblanks" alias="io.github.scott8420.Benoit.svg">../data/io.github.scott8420.Benoit.svg</file>
+  </gresource>
+  <!-- s017: the About window's Licence tab. -->
+  <gresource prefix="/io/github/scott8420/Benoit">
+    <file alias="LICENSE">../LICENSE</file>
   </gresource>
 </gresources>

@@ -90,7 +90,9 @@ find_program(GLIB_COMPILE_RESOURCES glib-compile-resources REQUIRED)
 set(BENOIT_GRESOURCE_XML "${CMAKE_CURRENT_SOURCE_DIR}/resources/benoit.gresource.xml")
 set(BENOIT_RESOURCES_C   "${CMAKE_CURRENT_BINARY_DIR}/benoit-resources.c")
 file(GLOB BENOIT_RESOURCE_FILES
-     "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/scalable/apps/*.svg")
+     "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/scalable/apps/*.svg"
+     "${CMAKE_CURRENT_SOURCE_DIR}/data/io.github.scott8420.Benoit.svg"
+     "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
 add_custom_command(
     OUTPUT  "${BENOIT_RESOURCES_C}"
     COMMAND "${GLIB_COMPILE_RESOURCES}"
@@ -145,5 +147,6 @@ add_executable(benoit
 )
 target_include_directories(benoit PRIVATE include ${GTKMM_INCLUDE_DIRS} ${EPOXY_INCLUDE_DIRS})
 target_link_libraries(benoit     PRIVATE ${GTKMM_LIBRARIES} ${EPOXY_LIBRARIES} benoit_core spdlog::spdlog)
+target_compile_definitions(benoit PRIVATE BENOIT_VERSION="${PROJECT_VERSION}")
 target_link_directories(benoit   PRIVATE ${GTKMM_LIBRARY_DIRS})
 target_compile_options(benoit    PRIVATE ${GTKMM_CFLAGS_OTHER})
