@@ -157,6 +157,7 @@ private:
     enum class Drag { None, Pan, BoxIn, BoxOut, MapMove, MapScale, MapTurn, Paint, Figure, Planet };
     // s020: a planet grabbed in the sky: which, and where it sat from the pointer.
     int    m_planet = -1;
+    bool   m_over_planet = false;   // the pointer is on one (a grab hand)
     double m_pdx = 0, m_pdy = 0;
     std::function<void(int)> m_on_planet;
     Drag   m_drag = Drag::None;

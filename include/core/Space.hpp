@@ -84,6 +84,7 @@ struct Planet {
     double x = 0.85, y = -0.5, r = 0.4;   // where (plane units) and how big
     double atmos = 0.5;    // 0 airless .. 1 a thick, glowing atmosphere
     double rings = 0;      // 0 none .. 1 broad
+    double ring_see = 0.4; // s020: 0 solid rings .. 1 faint, see-through
     bool   moon  = false;
     std::uint32_t seed = 1;   // its own surface
     bool operator==(const Planet&) const = default;

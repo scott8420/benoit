@@ -62,6 +62,7 @@ private:
     widgets::DropDown m_pkind;
     widgets::Box      m_planet_row;
     int               m_sel = 0;
+    std::size_t       m_ring_see_i = 0;
     Gtk::Switch       m_moon;
     widgets::Button   m_here;
     widgets::DropDown m_scheme;

@@ -226,6 +226,7 @@ struct Ctx {
     Layout L;
     double px;        // plane units per sample
     double spx;       // plane units per output pixel (a star's blur)
+    double opx = 0;   // s020: the true pixel, unstepped (halo and spike lengths), 0 = spx
     double oct;       // octaves for the gas (finer than a pixel)
     double exposure;
     C3 ha, o3, s2;    // the three emission colours
@@ -480,18 +481,21 @@ C3 core_light(const Ctx& c, double x, double y, const C3& tau, bool spikes) {
     C3 out;
     const double px = c.spx;
     const double sig = 0.9 * px;
+    // s020: halos and spikes keep their size in a coarse preview (they were
+    // four times longer while flying or dragging a planet: a white glare).
+    const double lp = c.opx > 0 ? std::min(c.opx, px) : px;
     const double big = 40.0 + 120.0 * c.s->core;
     for (int i = 0; i < kCoreStars; ++i) {
         const CoreStar& cs = c.L.cs[i];
         const double dx = x - cs.x, dy = y - cs.y;
         const double d2 = dx * dx + dy * dy;
         const double flux = big * cs.flux;
-        double v = flux * std::exp(-d2 / (2 * sig * sig));
-        const double hr = (3.0 + 2.0 * std::sqrt(flux)) * px;
+        double v = flux * (lp * lp) / (px * px) * std::exp(-d2 / (2 * sig * sig));   // the same light, spread wider
+        const double hr = (3.0 + 2.0 * std::sqrt(flux)) * lp;
         const double q = 1.0 + d2 / (hr * hr);
         v += 0.02 * flux / (q * q);
         if (spikes) {
-            const double len = (10.0 + 9.0 * std::sqrt(flux)) * px;
+            const double len = (10.0 + 9.0 * std::sqrt(flux)) * lp;
             const double ax = std::fabs(dx), ay = std::fabs(dy);
             const double sp = std::exp(-ay / (0.6 * px)) / (1.0 + ax / (0.12 * len)) * smoothstep(len, 0.0, ax) +
                               std::exp(-ax / (0.6 * px)) / (1.0 + ay / (0.12 * len)) * smoothstep(len, 0.0, ay);
@@ -814,7 +818,7 @@ C3 rings_at(const Ctx& c, const Planet& P, double x, double y, double& cover, bo
     const double ax = u - pl * L.x, ay = v - pl * L.y, az = z - pl * L.z;
     const double off = std::sqrt(ax * ax + ay * ay + az * az);
     const double shadow = pl < 0 ? 0.15 + 0.85 * smoothstep(0.97, 1.03, off) : 1.0;
-    cover = std::clamp(dens, 0.0, 1.0) * 0.92;
+    cover = std::clamp(dens, 0.0, 1.0) * 0.95 * (1.0 - 0.85 * std::clamp(P.ring_see, 0.0, 1.0));   // s020: see-through
     return C3{0.86, 0.8, 0.68} * (1.3 * shadow);
 }
 
@@ -966,7 +970,8 @@ bool render_space(const View& v, int W, int H, int x0, int y0, int tw, int th, I
     const int step = std::max(opt.step, 1);
     // A preview samples coarsely: its noise stops at its own sample size.
     const double px = v.span / H;
-    const Ctx c = context(v, px * step, px * std::max(step, std::max(opt.supersample, 1)));
+    Ctx c = context(v, px * step, px * std::max(step, std::max(opt.supersample, 1)));
+    c.opx = px;
     const int rows = (th + step - 1) / step;
     int n = opt.threads > 0 ? opt.threads : static_cast<int>(std::thread::hardware_concurrency());
     n = std::clamp(n, 1, std::max(rows, 1));

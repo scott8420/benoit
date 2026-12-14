@@ -27,6 +27,7 @@ double field(const core::Space& S, int sel, const std::string& k) {
         if (k == "p.size") return std::log10(P.r);
         if (k == "p.atmos") return P.atmos;
         if (k == "p.rings") return P.rings;
+        if (k == "p.ring_see") return P.ring_see;
         return 0;
     }
     if (k == "gas") return S.gas;
@@ -223,6 +224,8 @@ SpacePanel::SpacePanel(core::Document& doc, core::DocJournal& journal)
     planet_slider("p.size", -4, 0.3, 0.01, 1, "Size", "How big the planet is; bigger ones are nearer and pass in front");
     planet_slider("p.atmos", 0, 100, 1, 100, "Atmosphere", "Airless, or a glowing rim of air lit by the sun");
     planet_slider("p.rings", 0, 100, 1, 100, "Rings", "None, or broad rings with a gap");
+    planet_slider("p.ring_see", 0, 100, 1, 100, "See-through", "Solid rings, or thin ones the planet and stars show through");
+    m_ring_see_i = m_sliders.size() - 1;   // shown only while there are rings
     auto mlab = Gtk::make_managed<Gtk::Label>("Moon");
     mlab->set_xalign(0.0f);
     m_planet_row.append(*mlab);
@@ -364,6 +367,7 @@ void SpacePanel::refresh() {
         s.row->set_visible(s.labels[k] != nullptr && (!s.planet || any));
         if (s.labels[k]) { s.label->set_text(s.labels[k]); s.scale->set_tooltip_text(s.tips[k]); }
     }
+    if (any && ps[static_cast<std::size_t>(m_sel)].rings <= 0) m_sliders[m_ring_see_i].row->set_visible(false);
     static const char* hints[] = {
         "An emission nebula: young stars light a cloud of hydrogen, which glows red, and oxygen near them "
         "glows teal; dust in front makes the dark lanes. Drag to pan, scroll to zoom: the gas has detail "

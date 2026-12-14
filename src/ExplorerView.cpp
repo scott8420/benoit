@@ -213,10 +213,14 @@ void ExplorerView::request() {
         // each frame is drawn coarse and finished, and the next one starts
         // from wherever the flight has got to by then.
         const bool live = m_shown.has_value() && (v.family == core::Family::Landscape || v.family == core::Family::Space);   // s017: the sky too
-        m_job = Job{v, w, h, ++m_gen, nullptr, live};
+        // s020: dragging a planet is live too: each coarse frame finishes and
+        // the next starts from where the planet is now, instead of every move
+        // cancelling the last frame before it shows (Scott: "it just lags").
+        const bool dragging = m_drag == Drag::Planet;
+        m_job = Job{v, w, h, ++m_gen, nullptr, live || dragging};
         if ((v.trap.on || v.family == core::Family::Ifs || v.family == core::Family::Decode ||
              v.family == core::Family::Landscape) && m_photo_source) m_job->photo = m_photo_source(v.trap.photo);
-        if (!live) m_cancel = true;   // whatever is in flight is stale now
+        if (!live && !dragging) m_cancel = true;   // whatever is in flight is stale now
     }
     m_cv.notify_one();
 }
@@ -390,6 +394,7 @@ void ExplorerView::build_input() {
                 m_planet = i;
                 m_pdx = P.x - p.x; m_pdy = P.y - p.y;
                 m_drag = Drag::Planet;
+                set_cursor("grabbing");
                 core::doc::planet_drag_begin(m_journal);
                 if (m_on_planet) m_on_planet(i);
                 return;
@@ -484,6 +489,8 @@ void ExplorerView::build_input() {
             core::doc::figure_drag_end(m_journal);   // one step per drag of a figure
         } else if (was == Drag::Planet) {
             core::doc::planet_drag_end(m_journal);   // s020: one step per drag of a planet
+            set_cursor(m_over_planet ? "grab" : "default");
+            request();   // the full picture, now the planet has landed
         } else if (was == Drag::Pan) {
             core::doc::pan_end(m_journal);   // whatever moved is kept, as one step
         } else if (was == Drag::Paint) {
@@ -556,6 +563,13 @@ void ExplorerView::build_input() {
             const Hit h = hit_test(x, y);
             set_cursor(h.kind == Drag::MapMove ? "move" : h.kind == Drag::MapScale ? "nwse-resize"
                      : h.kind == Drag::MapTurn ? "grab" : "default");
+        }
+        if (m_drag == Drag::None && m_doc.view().family == core::Family::Space) {   // s020: planets can be grabbed
+            const core::View v = m_doc.view();
+            const bool over = !v.space.planets.empty() &&
+                              core::planet_at(v.space, core::to_plane(v, x, y, view_w(), view_h()).x,
+                                              core::to_plane(v, x, y, view_w(), view_h()).y) >= 0;
+            if (over != m_over_planet) { m_over_planet = over; set_cursor(over ? "grab" : "default"); }
         }
         if (m_on_hover) m_on_hover(core::to_plane(m_doc.view(), x, y, view_w(), view_h()));
     });

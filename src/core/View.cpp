@@ -422,6 +422,7 @@ bool planet_set(DocJournal& j, Document& d, std::size_t i, const std::string& na
     if (name == "size")       { P.r = std::clamp(x, kMinPlanet, kMaxPlanet); label = "Planet size"; }
     else if (name == "atmos") { P.atmos = std::clamp(x, 0.0, 1.0); label = "Atmosphere"; }
     else if (name == "rings") { P.rings = std::clamp(x, 0.0, 1.0); label = "Rings"; }
+    else if (name == "ring_see") { P.ring_see = std::clamp(x, 0.0, 1.0); label = "Ring see-through"; }
     else return false;
     return write(j, d, label, v, "planet" + std::to_string(i) + name);
 }

@@ -125,9 +125,9 @@ std::string encode_view(const View& v) {
     sp["arms"] = v.space.arms;   sp["twist"] = v.space.twist;   // s018
     sp["tilt"] = v.space.tilt;   sp["turn"] = v.space.turn;
     sp["sun"] = v.space.sun;   // s019
-    sp["planets"] = nlohmann::ordered_json::array();   // s020: [kind, x, y, r, atmos, rings, moon, seed]
+    sp["planets"] = nlohmann::ordered_json::array();   // s020: [kind, x, y, r, atmos, rings, moon, seed, ring_see]
     for (const auto& p : v.space.planets)
-        sp["planets"].push_back({std::string(planet_kind_name(p.kind)), p.x, p.y, p.r, p.atmos, p.rings, p.moon, p.seed});
+        sp["planets"].push_back({std::string(planet_kind_name(p.kind)), p.x, p.y, p.r, p.atmos, p.rings, p.moon, p.seed, p.ring_see});
     for (auto [name, c] : {std::pair<const char*, Rgb>{"custom_ha", v.space.custom_ha}, {"custom_o3", v.space.custom_o3},
                            {"custom_s2", v.space.custom_s2}})
         sp[name] = {c.r, c.g, c.b};
@@ -267,9 +267,11 @@ std::optional<View> decode_view(const std::string& text, std::string* error) {
                 p.x = o[1].get<double>(); p.y = o[2].get<double>(); p.r = o[3].get<double>();
                 p.atmos = o[4].get<double>(); p.rings = o[5].get<double>(); p.moon = o[6].get<bool>();
                 p.seed = static_cast<std::uint32_t>(std::clamp(o[7].get<double>(), 0.0, 4294967295.0));
+                if (o.size() > 8 && finite_num(o[8])) p.ring_see = o[8].get<double>();
                 S.planets.push_back(p);
             }
         for (auto& p : S.planets) {
+            p.ring_see = std::clamp(p.ring_see, 0.0, 1.0);
             p.r = std::clamp(p.r, kMinPlanet, kMaxPlanet);
             p.atmos = std::clamp(p.atmos, 0.0, 1.0);
             p.rings = std::clamp(p.rings, 0.0, 1.0);

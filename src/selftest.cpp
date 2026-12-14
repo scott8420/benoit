@@ -1975,6 +1975,13 @@ int main() {
         const double ct = 0.94, st = 0.342, rx = 0.5 + 0.4 * 1.8 * ct, ry = 0.2 + 0.4 * 1.8 * st;
         check("planet: rings show beside the planet",
               lum(core::space_light(ringed, rx, ry, px)) > lum(core::space_light(plain, rx, ry, px)) + 0.05);
+        {   // s020: see-through rings let the sky show
+            core::View faint = ringed; P0(faint).ring_see = 1;
+            core::View solid = ringed; P0(solid).ring_see = 0;
+            const double ls = lum(core::space_light(solid, rx, ry, px)), lf = lum(core::space_light(faint, rx, ry, px)),
+                         lp = lum(core::space_light(plain, rx, ry, px));
+            check("planet: see-through rings sit between solid and none", ls > lf + 0.03 && lf > lp);
+        }
         // A moon.
         core::View m = v; P0(m).moon = true;
         int moon_px = 0;
@@ -2050,7 +2057,7 @@ int main() {
         while (core::doc::planet_add(j, d) >= 0) {}
         check("planet verb: at most eight", d.view().space.planets.size() == core::kMaxPlanets);
         core::View sv = d.view();
-        sv.space.planets[0].rings = 0.7; sv.space.planets[0].atmos = 0.2; sv.space.planets[0].x = -0.3;
+        sv.space.planets[0].rings = 0.7; sv.space.planets[0].ring_see = 0.85; sv.space.planets[0].atmos = 0.2; sv.space.planets[0].x = -0.3;
         sv.space.planets[0].y = 0.9; sv.space.planets[0].r = 0.01;
         const auto back = core::decode_view(core::encode_view(sv));
         check("bundle: the planets round-trip", back && back->space == sv.space);
